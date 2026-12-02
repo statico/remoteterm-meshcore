@@ -128,7 +128,8 @@ export function PathRouteMap({ resolved, senderInfo, height = 220 }: PathRouteMa
         >
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            referrerPolicy="strict-origin-when-cross-origin"
           />
           <RouteMapBounds points={points} />
 

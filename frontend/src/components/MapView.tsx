@@ -67,7 +67,7 @@ const TILE_LAYERS: readonly TileLayerPreset[] = [
   {
     id: 'light',
     label: 'Light (OpenStreetMap)',
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     background: '#1a1a2e',
     maxZoom: 19,
@@ -1105,6 +1105,7 @@ export function MapView({
               >
                 <TileLayer
                   url={layer.url}
+                  referrerPolicy="strict-origin-when-cross-origin"
                   attribution={layer.attribution}
                   maxZoom={layer.maxZoom}
                 />

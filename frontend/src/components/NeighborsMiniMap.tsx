@@ -58,7 +58,8 @@ export function NeighborsMiniMap({ neighbors, radioLat, radioLon, radioName }: P
         <InvalidateOnResize />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          referrerPolicy="strict-origin-when-cross-origin"
         />
         {/* Dotted lines from radio to each neighbor */}
         {hasRadio &&

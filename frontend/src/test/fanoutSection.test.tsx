@@ -140,7 +140,7 @@ describe('SettingsFanoutSection', () => {
     const optionButtons = within(dialog)
       .getAllByRole('button')
       .filter((button) => button.hasAttribute('aria-pressed'));
-    expect(optionButtons).toHaveLength(11);
+    expect(optionButtons).toHaveLength(13);
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(
@@ -660,6 +660,74 @@ describe('SettingsFanoutSection', () => {
           preserve_identity: true,
           markdown_format: true,
           include_outgoing: true,
+        },
+        scope: { messages: 'all', raw_packets: 'none' },
+        enabled: true,
+      })
+    );
+  });
+
+  it('creates Pushover as its own integration, mentions only by default', async () => {
+    mockedApi.createFanoutConfig.mockRejectedValue(new Error('stop here'));
+    renderSection();
+    await openCreateIntegrationDialog();
+    selectCreateIntegration('Pushover');
+    confirmCreateIntegration();
+    fireEvent.change(await screen.findByLabelText('User key'), { target: { value: 'u1' } });
+    fireEvent.change(screen.getByLabelText('Application API token'), { target: { value: 't1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+
+    await waitFor(() =>
+      expect(mockedApi.createFanoutConfig).toHaveBeenCalledWith({
+        type: 'pushover',
+        name: 'Pushover #1',
+        config: { user_key: 'u1', app_token: 't1', mentions_only: true, include_outgoing: false },
+        scope: { messages: 'all', raw_packets: 'none' },
+        enabled: true,
+      })
+    );
+  });
+
+  it('can enable mentions only for an existing Apprise integration', async () => {
+    const appriseConfig: FanoutConfig = {
+      id: 'ap-1',
+      type: 'apprise',
+      name: 'Apprise Feed',
+      enabled: true,
+      config: {
+        urls: 'discord://abc',
+        preserve_identity: true,
+        markdown_format: true,
+      },
+      scope: { messages: 'all', raw_packets: 'none' },
+      sort_order: 0,
+      created_at: 1000,
+    };
+    mockedApi.getFanoutConfigs.mockResolvedValue([appriseConfig]);
+    mockedApi.updateFanoutConfig.mockResolvedValue({
+      ...appriseConfig,
+      config: { ...appriseConfig.config, mentions_only: true },
+    });
+
+    renderSection();
+    await waitFor(() => expect(screen.getByText('Apprise Feed')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(screen.getByText('← Back to list')).toBeInTheDocument());
+
+    const mentionsOnly = screen.getByLabelText(/Only channel messages that mention me/);
+    expect(mentionsOnly).not.toBeChecked();
+    fireEvent.click(mentionsOnly);
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+
+    await waitFor(() =>
+      expect(mockedApi.updateFanoutConfig).toHaveBeenCalledWith('ap-1', {
+        name: 'Apprise Feed',
+        config: {
+          urls: 'discord://abc',
+          preserve_identity: true,
+          markdown_format: true,
+          mentions_only: true,
         },
         scope: { messages: 'all', raw_packets: 'none' },
         enabled: true,

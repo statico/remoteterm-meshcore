@@ -23,6 +23,8 @@ _VALID_TYPES = {
     "bot",
     "webhook",
     "apprise",
+    "pushbullet",
+    "pushover",
     "sqs",
     "map_upload",
 }
@@ -101,6 +103,12 @@ def _validate_and_normalize_config(config_type: str, config: dict) -> dict:
         _validate_webhook_config(normalized)
     elif config_type == "apprise":
         _validate_apprise_config(normalized)
+    elif config_type == "pushbullet":
+        _validate_push_config(normalized, {"access_token": "Pushbullet access token"})
+    elif config_type == "pushover":
+        _validate_push_config(
+            normalized, {"user_key": "Pushover user key", "app_token": "Pushover API token"}
+        )
     elif config_type == "sqs":
         _validate_sqs_config(normalized)
     elif config_type == "map_upload":
@@ -289,6 +297,18 @@ def _validate_apprise_config(config: dict) -> None:
 
     config["markdown_format"] = bool(config.get("markdown_format", True))
     config["include_outgoing"] = bool(config.get("include_outgoing", False))
+    config["mentions_only"] = bool(config.get("mentions_only", False))
+
+
+def _validate_push_config(config: dict, credentials: dict[str, str]) -> None:
+    """Validate a single-service push config: required credentials plus message filters."""
+    for field, label in credentials.items():
+        value = config.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise HTTPException(status_code=400, detail=f"{label} is required")
+        config[field] = value.strip()
+    config["include_outgoing"] = bool(config.get("include_outgoing", False))
+    config["mentions_only"] = bool(config.get("mentions_only", False))
 
 
 def _validate_webhook_config(config: dict) -> None:
@@ -381,7 +401,7 @@ def _enforce_scope(config_type: str, scope: dict) -> dict:
         return {"messages": "none", "raw_packets": "all"}
     if config_type == "bot":
         return {"messages": "all", "raw_packets": "none"}
-    if config_type in ("webhook", "apprise", "mqtt_ha"):
+    if config_type in ("webhook", "apprise", "pushbullet", "pushover", "mqtt_ha"):
         messages = scope.get("messages", "all")
         if messages not in ("all", "none") and not isinstance(messages, dict):
             raise HTTPException(

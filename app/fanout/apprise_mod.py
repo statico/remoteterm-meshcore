@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from app.fanout.base import FanoutModule, get_fanout_message_text
 from app.path_utils import split_path_hex
@@ -185,8 +185,18 @@ def _send_sync(urls_raw: str, body: str, *, preserve_identity: bool, markdown: b
     return bool(notifier.notify(title="", body=body, body_format=body_fmt))
 
 
+def _mentions_radio(text: str) -> bool:
+    """True if text has an @[name] mention of this radio (same match as the Mentions pane)."""
+    from app.routers.messages import current_radio_name
+
+    name = current_radio_name()
+    return bool(name) and f"@[{name}]".lower() in text.lower()
+
+
 class AppriseModule(FanoutModule):
     """Sends push notifications via Apprise for matched messages."""
+
+    service = "Apprise"
 
     async def on_message(self, data: dict) -> None:
         # Skip outgoing messages by default. Operators can opt in when they
@@ -196,6 +206,15 @@ class AppriseModule(FanoutModule):
 
         urls = self.config.get("urls", "")
         if not urls or not urls.strip():
+            return
+
+        # DMs and opted-in outgoing messages are not filtered.
+        if (
+            self.config.get("mentions_only", False)
+            and data.get("type") == "CHAN"
+            and not data.get("outgoing")
+            and not _mentions_radio(data.get("text") or "")
+        ):
             return
 
         preserve_identity = self.config.get("preserve_identity", True)
@@ -274,7 +293,7 @@ class AppriseModule(FanoutModule):
         if last_exc is not None:
             self._set_last_error(str(last_exc))
         else:
-            self._set_last_error("Apprise notify returned failure")
+            self._set_last_error(f"{self.service} notify returned failure")
 
     @property
     def status(self) -> str:
@@ -283,3 +302,45 @@ class AppriseModule(FanoutModule):
         if self.last_error:
             return "error"
         return "connected"
+
+
+class _SingleServiceModule(AppriseModule):
+    """One named service with its own credential fields; Apprise only does the delivery."""
+
+    def __init__(self, config_id: str, config: dict, *, name: str = "") -> None:
+        super().__init__(
+            config_id,
+            {
+                **config,
+                "urls": self._build_url(config),
+                "markdown_format": False,
+                "include_path": False,
+            },
+            name=name,
+        )
+
+    @staticmethod
+    def _build_url(config: dict) -> str:
+        raise NotImplementedError
+
+
+def _credential(config: dict, field: str) -> str:
+    return quote(str(config.get(field) or "").strip(), safe="")
+
+
+class PushbulletModule(_SingleServiceModule):
+    service = "Pushbullet"
+
+    @staticmethod
+    def _build_url(config: dict) -> str:
+        token = _credential(config, "access_token")
+        return f"pbul://{token}" if token else ""
+
+
+class PushoverModule(_SingleServiceModule):
+    service = "Pushover"
+
+    @staticmethod
+    def _build_url(config: dict) -> str:
+        user, token = _credential(config, "user_key"), _credential(config, "app_token")
+        return f"pover://{user}@{token}" if user and token else ""

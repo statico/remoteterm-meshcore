@@ -1056,6 +1056,34 @@ class TestAppriseModule:
             assert "Alice" in body
             assert "hello" in body
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("mentions_only", "name", "msg", "sent"),
+        [
+            (True, "Me", {"type": "CHAN", "text": "Al: hi @[mE]"}, True),
+            (True, "Me", {"type": "CHAN", "text": "Al: hi @[Me2] Me"}, False),
+            (True, "", {"type": "CHAN", "text": "Al: hi @[]"}, False),
+            (True, "Me", {"type": "PRIV", "text": "hi"}, True),
+            (True, "Me", {"type": "CHAN", "text": "Me: hi", "outgoing": True}, True),
+            (False, "Me", {"type": "CHAN", "text": "Al: hi"}, True),
+            (None, "", {"type": "CHAN", "text": "Al: hi"}, True),
+        ],
+    )
+    async def test_mentions_only(self, mentions_only, name, msg, sent):
+        from unittest.mock import patch as _patch
+
+        from app.fanout.apprise_mod import AppriseModule
+
+        config = {"urls": "json://localhost", "include_outgoing": True}
+        if mentions_only is not None:
+            config["mentions_only"] = mentions_only
+        with (
+            _patch("app.routers.messages.current_radio_name", return_value=name),
+            _patch("app.fanout.apprise_mod._send_sync", return_value=True) as mock_send,
+        ):
+            await AppriseModule("test", config).on_message(msg)
+        assert mock_send.called is sent
+
 
 class TestAppriseFormatBody:
     def test_dm_format(self):
@@ -1662,3 +1690,48 @@ class TestScopeMatchesMessageCombinations:
         }
         assert _scope_matches_message(scope, {"type": "CHAN", "conversation_key": "ch1"})
         assert _scope_matches_message(scope, {"type": "PRIV", "conversation_key": "pk1"})
+
+
+class TestPushServices:
+    @pytest.mark.parametrize(
+        ("config_type", "config", "url"),
+        [
+            ("pushbullet", {"access_token": " o.a/b "}, "pbul://o.a%2Fb"),
+            ("pushover", {"user_key": "u1", "app_token": "t@1"}, "pover://u1@t%401"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_sends_plain_text_to_own_service(self, config_type, config, url):
+        from unittest.mock import patch as _patch
+
+        from app.fanout.manager import _MODULE_TYPES, _register_module_types
+        from app.routers.fanout import _validate_and_normalize_config
+
+        _register_module_types()
+        module = _MODULE_TYPES[config_type](
+            "test", _validate_and_normalize_config(config_type, config)
+        )
+        with _patch("app.fanout.apprise_mod._send_sync", return_value=True) as mock_send:
+            await module.on_message({"type": "PRIV", "text": "hi", "sender_name": "Al"})
+        assert mock_send.call_args.args == (url, "DM: Al: hi")
+        assert mock_send.call_args.kwargs["markdown"] is False
+
+    @pytest.mark.parametrize(
+        ("config_type", "config"),
+        [
+            ("pushbullet", {}),
+            ("pushbullet", {"access_token": " "}),
+            ("pushover", {"user_key": "u"}),
+            ("pushover", {"app_token": "t"}),
+        ],
+    )
+    def test_requires_credentials(self, config_type, config):
+        from fastapi import HTTPException
+
+        from app.fanout.manager import _MODULE_TYPES, _register_module_types
+        from app.routers.fanout import _validate_and_normalize_config
+
+        with pytest.raises(HTTPException):
+            _validate_and_normalize_config(config_type, config)
+        _register_module_types()
+        assert _MODULE_TYPES[config_type]("test", config).status == "disconnected"

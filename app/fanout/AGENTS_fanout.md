@@ -136,8 +136,12 @@ Push notifications via Apprise library. Config blob:
 - `urls` — newline-separated Apprise notification service URLs
 - `preserve_identity` — suppress Discord webhook name/avatar override
 - `include_outgoing` — when true, RemoteTerm-originated manual and bot-sent messages are forwarded to Apprise; missing/false preserves the legacy incoming-only behavior
+- `mentions_only` — when true, incoming channel messages are sent only if they contain `@[radio name]` (case-insensitive); none are sent while the radio name is unknown. DMs and outgoing messages are unaffected. Missing/false sends everything in scope
 - `include_path` — include routing path in notification body
 - Channel notifications normalize stored message text by stripping a leading `"{sender_name}: "` prefix when it matches the payload sender so alerts do not duplicate the name.
+
+### pushbullet, pushover (apprise_mod.py)
+Named integrations with their own credential fields, delivered through `AppriseModule` as plain text without the path. Config blob: `access_token` (Pushbullet) or `user_key` + `app_token` (Pushover), plus `mentions_only` and `include_outgoing`. New integrations in the UI start with `mentions_only` on.
 
 ### sqs (sqs.py)
 Amazon SQS delivery. Config blob:

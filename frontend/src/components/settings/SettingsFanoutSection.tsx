@@ -37,6 +37,8 @@ const TYPE_LABELS: Record<string, string> = {
   bot: 'Python Bot',
   webhook: 'Webhook',
   apprise: 'Apprise',
+  pushbullet: 'Pushbullet',
+  pushover: 'Pushover',
   sqs: 'Amazon SQS',
   map_upload: 'Map Upload',
 };
@@ -145,6 +147,8 @@ type DraftType =
   | 'mqtt_community_letsmesh_eu'
   | 'webhook'
   | 'apprise'
+  | 'pushbullet'
+  | 'pushover'
   | 'sqs'
   | 'bot'
   | 'map_upload';
@@ -320,6 +324,34 @@ const CREATE_INTEGRATION_DEFINITIONS: readonly CreateIntegrationDefinition[] = [
         body_format_channel:
           '**{channel_name}:** {sender_name}: {text} **via:** [{hops_backticked}]',
       },
+      scope: { messages: 'all', raw_packets: 'none' },
+    },
+  },
+  {
+    value: 'pushbullet',
+    savedType: 'pushbullet',
+    label: 'Pushbullet',
+    section: 'Automation',
+    description:
+      'Push DMs and channel messages that mention you to your phone or desktop with Pushbullet.',
+    defaultName: 'Pushbullet',
+    nameMode: 'counted',
+    defaults: {
+      config: { access_token: '', mentions_only: true, include_outgoing: false },
+      scope: { messages: 'all', raw_packets: 'none' },
+    },
+  },
+  {
+    value: 'pushover',
+    savedType: 'pushover',
+    label: 'Pushover',
+    section: 'Automation',
+    description:
+      'Push DMs and channel messages that mention you to your phone or desktop with Pushover.',
+    defaultName: 'Pushover',
+    nameMode: 'counted',
+    defaults: {
+      config: { user_key: '', app_token: '', mentions_only: true, include_outgoing: false },
       scope: { messages: 'all', raw_packets: 'none' },
     },
   },
@@ -739,7 +771,9 @@ function getDefaultIntegrationName(type: string, configs: FanoutConfig[]) {
 
 function getStatusLabel(status: string | undefined, type?: string) {
   if (status === 'connected')
-    return type === 'bot' || type === 'webhook' || type === 'apprise' || type === 'map_upload'
+    return ['bot', 'webhook', 'apprise', 'pushbullet', 'pushover', 'map_upload'].includes(
+      type ?? ''
+    )
       ? 'Active'
       : 'Connected';
   if (status === 'error') return 'Error';
@@ -2565,6 +2599,111 @@ function appriseIsDefault(value: unknown, defaultStr: string): boolean {
   return s === '' || s === defaultStr;
 }
 
+function MentionsOnlyCheckbox({
+  config,
+  onChange,
+}: {
+  config: Record<string, unknown>;
+  onChange: (config: Record<string, unknown>) => void;
+}) {
+  return (
+    <label className="flex items-center gap-3 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={config.mentions_only === true}
+        onChange={(e) => onChange({ ...config, mentions_only: e.target.checked })}
+        className="h-4 w-4 rounded border-border"
+      />
+      <div>
+        <span className="text-sm">Only channel messages that mention me</span>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Send channel messages only when they contain <code>@[your radio name]</code>. None are
+          sent while the radio name is unknown. DMs and RemoteTerm-sent messages are not affected.
+        </p>
+      </div>
+    </label>
+  );
+}
+
+const PUSH_SERVICES = {
+  pushbullet: {
+    label: 'Pushbullet',
+    help: 'Create an access token under Account Settings in Pushbullet.',
+    href: 'https://www.pushbullet.com/#settings/account',
+    fields: [{ key: 'access_token', label: 'Access token' }],
+  },
+  pushover: {
+    label: 'Pushover',
+    help: 'Copy your user key from the Pushover dashboard, then create an application there to get an API token.',
+    href: 'https://pushover.net/',
+    fields: [
+      { key: 'user_key', label: 'User key' },
+      { key: 'app_token', label: 'Application API token' },
+    ],
+  },
+} as const;
+
+function PushConfigEditor({
+  service,
+  config,
+  scope,
+  onChange,
+  onScopeChange,
+}: {
+  service: keyof typeof PUSH_SERVICES;
+  config: Record<string, unknown>;
+  scope: Record<string, unknown>;
+  onChange: (config: Record<string, unknown>) => void;
+  onScopeChange: (scope: Record<string, unknown>) => void;
+}) {
+  const { label, help, href, fields } = PUSH_SERVICES[service];
+  return (
+    <div className="space-y-3">
+      <p className="text-[0.8125rem] text-muted-foreground">
+        Send messages to your devices with{' '}
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline hover:text-foreground"
+        >
+          {label}
+        </a>
+        . {help}
+      </p>
+
+      {fields.map((field) => (
+        <div key={field.key} className="space-y-2">
+          <Label htmlFor={`fanout-${service}-${field.key}`}>{field.label}</Label>
+          <Input
+            id={`fanout-${service}-${field.key}`}
+            type="password"
+            autoComplete="off"
+            value={(config[field.key] as string) || ''}
+            onChange={(e) => onChange({ ...config, [field.key]: e.target.value })}
+          />
+        </div>
+      ))}
+
+      <MentionsOnlyCheckbox config={config} onChange={onChange} />
+
+      <label className="flex items-center gap-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={config.include_outgoing === true}
+          onChange={(e) => onChange({ ...config, include_outgoing: e.target.checked })}
+          className="h-4 w-4 rounded border-border"
+        />
+        <span className="text-sm">Include messages sent from RemoteTerm</span>
+      </label>
+
+      <Separator />
+
+      <ScopeSelector scope={scope} onChange={onScopeChange} />
+    </div>
+  );
+}
+
 function AppriseConfigEditor({
   config,
   scope,
@@ -2656,6 +2795,8 @@ function AppriseConfigEditor({
           </p>
         </div>
       </label>
+
+      <MentionsOnlyCheckbox config={config} onChange={onChange} />
 
       <Separator />
 
@@ -3323,6 +3464,16 @@ export function SettingsFanoutSection({
 
         {detailType === 'apprise' && (
           <AppriseConfigEditor
+            config={editConfig}
+            scope={editScope}
+            onChange={setEditConfig}
+            onScopeChange={setEditScope}
+          />
+        )}
+
+        {(detailType === 'pushbullet' || detailType === 'pushover') && (
+          <PushConfigEditor
+            service={detailType}
             config={editConfig}
             scope={editScope}
             onChange={setEditConfig}

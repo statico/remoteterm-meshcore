@@ -1,3 +1,12 @@
+## [3.27.0] - 2026-12-02
+
+* Feature: Browse stored packets by time range in the packet feed and mesh visualizer (#10, #11)
+* Feature: Pushover and Pushbullet integrations (#13)
+* Feature: Apprise, Pushover and Pushbullet can send only the channel messages that mention you (#13)
+* Feature: Contact info pane shows a small map for contacts with a location
+* Feature: Packet details open beside the list, so you can click from packet to packet
+* Bugfix: Map tiles load behind proxies that remove the referrer, such as Home Assistant ingress (#12)
+
 ## [3.26.9] - 2026-11-12
 
 * Bugfix: No empty band at the top on iPhone when RemoteTerm is shown in a frame, such as Home Assistant ingress (#9)

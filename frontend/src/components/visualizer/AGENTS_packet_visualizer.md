@@ -106,7 +106,7 @@ packets.forEach((packet) => {
 
 ### Historical Snapshots
 
-When `historical` is set, `packets` is one fixed batch from `GET /api/packets` (see `hooks/usePacketHistory.ts`). The hook resets, ingests the batch once, and rebuilds the projection once. Particles, observation windows, drift, and age-based pruning are off. The database keeps only the first-heard path of each payload, so the graph is sparser than Live. Under `prefers-reduced-motion` the layout settles before it is drawn and auto-orbit is off.
+When `historical` is set, `packets` is one fixed batch from `GET /api/packets` (see `hooks/usePacketHistory.ts`). The hook resets, ingests the batch once, and rebuilds the projection once. Particles, observation windows, drift, and age-based pruning are off, and their controls are hidden. The database keeps only the first-heard path of each payload, so the graph is sparser than Live. Under `prefers-reduced-motion` the layout settles before it is drawn and auto-orbit is off.
 
 ### 2. Key Generation
 

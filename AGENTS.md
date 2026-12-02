@@ -21,7 +21,7 @@ A web interface for MeshCore mesh radio networks. The backend connects to a Mesh
 - `frontend/AGENTS.md` - Frontend (React, state management, WebSocket, components)
 
 Ancillary AGENTS.md files which should generally not be reviewed unless specific work is being performed on those features include:
-- `app/fanout/AGENTS_fanout.md` - Fanout bus architecture (MQTT, bots, webhooks, Apprise, SQS)
+- `app/fanout/AGENTS_fanout.md` - Fanout bus architecture (MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS)
 - `frontend/src/components/visualizer/AGENTS_packet_visualizer.md` - Packet visualizer (force-directed graph, advert-path identity, layout engine)
 
 ## Architecture Overview
@@ -77,7 +77,7 @@ Ancillary AGENTS.md files which should generally not be reviewed unless specific
 - Raw packet feed — a debug/observation tool ("radio aquarium"); interesting to watch or copy packets from, but not critical infrastructure
 - Map view — visual display of node locations from advertisements
 - Network visualizer — force-directed graph of mesh topology
-- Fanout integrations (MQTT, bots, webhooks, Apprise, SQS) — see `app/fanout/AGENTS_fanout.md`
+- Fanout integrations (MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS) — see `app/fanout/AGENTS_fanout.md`
 - Read state tracking / mark-all-read — convenience feature for unread badges; no need for transactional atomicity or race-condition hardening
 
 ## Error Handling Philosophy
@@ -200,7 +200,7 @@ This message-layer echo/path handling is independent of raw-packet storage dedup
 │   ├── decoder.py          # Packet decryption
 │   ├── websocket.py        # Real-time broadcasts
 │   ├── push/               # Web Push notification subsystem (VAPID keys, dispatch, send)
-│   └── fanout/             # Fanout bus: MQTT, bots, webhooks, Apprise, SQS (see fanout/AGENTS_fanout.md)
+│   └── fanout/             # Fanout bus: MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS (see fanout/AGENTS_fanout.md)
 ├── frontend/               # React frontend
 │   ├── AGENTS.md           # Frontend documentation
 │   ├── src/
@@ -286,7 +286,7 @@ Key test files:
 - `tests/test_packet_pipeline.py` - End-to-end packet processing, decrypt, dedup, and message creation
 - `tests/test_event_handlers.py` - ACK tracking, fallback DM handling, and event subscription cleanup
 - `tests/test_send_messages.py` - Outgoing DM/channel send workflows, retries, and bot-trigger wiring
-- `tests/test_packets_router.py` - Historical decrypt, maintenance, and raw-packet detail endpoints
+- `tests/test_packets_router.py` - Historical decrypt, maintenance, time-range list, and raw-packet detail endpoints
 - `tests/test_repeater_routes.py` - Repeater command/telemetry/trace pane endpoints
 - `tests/test_room_routes.py` - Room-server login/status/ACL/telemetry endpoints
 - `tests/test_radio_router.py` - Radio config, advert, discovery, trace, and reconnect endpoints
@@ -452,7 +452,7 @@ Read state (`last_read_at`) is tracked **server-side** for consistency across de
 
 **Note:** These are NOT the same as `Message.conversation_key` (the database field).
 
-### Fanout Bus (MQTT, Bots, Webhooks, Apprise, SQS)
+### Fanout Bus (MQTT, Bots, Webhooks, Apprise, Pushbullet, Pushover, SQS)
 
 All external integrations are managed through the fanout bus (`app/fanout/`). Each integration is a `FanoutModule` with scope-based event filtering, stored in the `fanout_configs` table and managed via `GET/POST/PATCH/DELETE /api/fanout`.
 

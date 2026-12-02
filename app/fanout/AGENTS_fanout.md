@@ -219,7 +219,7 @@ Three changes needed:
 
 **a)** Add to `_VALID_TYPES` set:
 ```python
-_VALID_TYPES = {"mqtt_private", "mqtt_community", "bot", "webhook", "apprise", "sqs", "my_type"}
+_VALID_TYPES = {"mqtt_private", "mqtt_community", "bot", "webhook", "apprise", "pushbullet", "pushover", "sqs", "my_type"}
 ```
 
 **b)** Add a validation function:
@@ -282,7 +282,7 @@ function MyTypeConfigEditor({
 If your type does NOT have user-configurable scope (like bot or community MQTT), omit the `scope`/`onScopeChange` props and the `ScopeSelector`.
 
 The `ScopeSelector` component is defined within the same file. It accepts an optional `showRawPackets` prop:
-- **Without `showRawPackets`** (webhook, apprise): shows message scope only (all/only/except — no "none" option since that would make the integration a no-op). A warning appears when the effective selection matches nothing.
+- **Without `showRawPackets`** (webhook, apprise, pushbullet, pushover): shows message scope only (all/only/except — no "none" option since that would make the integration a no-op). A warning appears when the effective selection matches nothing.
 - **With `showRawPackets`** (private MQTT): adds a "Forward raw packets" toggle and includes the "No messages" option (valid when raw packets are enabled). The warning appears only when both raw packets and messages are effectively disabled.
 
 **c)** Add default config and scope in `handleAddCreate`:
@@ -366,7 +366,7 @@ Migrations:
 - `app/fanout/bot.py` — Bot fanout module
 - `app/fanout/bot_exec.py` — Bot code execution, response processing, reply splitting
 - `app/fanout/webhook.py` — Webhook fanout module
-- `app/fanout/apprise_mod.py` — Apprise fanout module
+- `app/fanout/apprise_mod.py` — Apprise, Pushbullet, and Pushover fanout modules
 - `app/fanout/sqs.py` — Amazon SQS fanout module
 - `app/fanout/map_upload.py` — Map Upload fanout module
 - `app/repository/fanout.py` — Database CRUD

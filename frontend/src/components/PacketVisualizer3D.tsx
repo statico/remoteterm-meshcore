@@ -5,11 +5,14 @@ import type { Contact, ContactAdvertPathSummary, RadioConfig, RawPacket } from '
 import { getVisualizerSettings, saveVisualizerSettings } from '../utils/visualizerSettings';
 import { VisualizerControls } from './visualizer/VisualizerControls';
 import { VisualizerTooltip } from './visualizer/VisualizerTooltip';
+import { prefersReducedMotion } from './visualizer/shared';
 import { useVisualizerData3D } from './visualizer/useVisualizerData3D';
 import { useVisualizer3DScene } from './visualizer/useVisualizer3DScene';
 
 interface PacketVisualizer3DProps {
   packets: RawPacket[];
+  /** Show `packets` as one static snapshot instead of a live stream. */
+  historical?: boolean;
   contacts: Contact[];
   config: RadioConfig | null;
   fullScreen?: boolean;
@@ -18,6 +21,7 @@ interface PacketVisualizer3DProps {
 
 export function PacketVisualizer3D({
   packets,
+  historical = false,
   contacts,
   config,
   fullScreen,
@@ -107,6 +111,7 @@ export function PacketVisualizer3D({
 
   const data = useVisualizerData3D({
     packets,
+    historical,
     contacts,
     config,
     repeaterAdvertPaths,
@@ -126,7 +131,7 @@ export function PacketVisualizer3D({
   const { hoveredNodeId, pinnedNodeId } = useVisualizer3DScene({
     containerRef,
     data,
-    autoOrbit,
+    autoOrbit: autoOrbit && !(historical && prefersReducedMotion()),
   });
 
   const tooltipNodeId = pinnedNodeId ?? hoveredNodeId;
@@ -136,7 +141,11 @@ export function PacketVisualizer3D({
       ref={containerRef}
       className="w-full h-full bg-background relative overflow-hidden"
       role="img"
-      aria-label="3D mesh network visualizer showing radio nodes as colored spheres and packet transmissions as animated arcs between them"
+      aria-label={
+        historical
+          ? `3D mesh network graph of stored packets: ${data.stats.nodes} nodes and ${data.stats.links} links`
+          : '3D mesh network visualizer showing radio nodes as colored spheres and packet transmissions as animated arcs between them'
+      }
     >
       <VisualizerControls
         showControls={showControls}
@@ -171,6 +180,7 @@ export function PacketVisualizer3D({
         linkCount={data.stats.links}
         onExpandContract={data.expandContract}
         onClearAndReset={data.clearAndReset}
+        historical={historical}
       />
 
       <VisualizerTooltip

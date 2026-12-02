@@ -123,6 +123,7 @@ frontend/src/
 │   ├── SecurityWarningModal.tsx # Startup warning for trusted-network / bot execution posture
 │   ├── RawPacketList.tsx
 │   ├── RawPacketFeedView.tsx   # Live raw packet feed + session stats drawer
+│   ├── PacketRangePicker.tsx  # Live/stored time-range select + load status (feed and visualizer)
 │   ├── RawPacketDetailModal.tsx # On-demand packet inspector dialog
 │   ├── MapView.tsx
 │   ├── TracePane.tsx           # Multi-hop route trace builder/results view
@@ -563,6 +564,10 @@ PYTHONPATH=. uv run pytest tests/ -v
 ### Contacts use mention styling for unread DMs
 
 This is intentional. In the sidebar, unread direct messages for actual contact conversations are treated as mention-equivalent for badge styling. That means both the Contacts section header and contact unread badges themselves use the highlighted mention-style colors for unread DMs, including when those contacts appear in Favorites. Repeaters do not inherit this rule, and channel badges still use mention styling only for real `@[name]` mentions.
+
+### Stored packet ranges
+
+`RawPacketFeedView` and `VisualizerView` can show a stored time range instead of Live. `hooks/usePacketHistory.ts` pages `GET /api/packets` up to `HISTORY_PACKET_CAP` into local state; never put history in `rawPacketStore`. A range change aborts the previous load. Stored packets have no RSSI/SNR and appear once, with the first-heard path. `RawPacketList` virtualizes lists longer than the live buffer.
 
 ### RawPacketList autoscroll
 

@@ -2,9 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RawPacketFeedView } from '../components/RawPacketFeedView';
-import { resetRawPacketStore, seedRawPacketStore } from '../stores/rawPacketStore';
+import { api } from '../api';
+import { HISTORY_PACKET_CAP } from '../hooks/usePacketHistory';
+import { recordRawPacket, resetRawPacketStore, seedRawPacketStore } from '../stores/rawPacketStore';
 import type { RawPacketStatsSessionState } from '../utils/rawPacketStats';
-import type { Channel, Contact, RawPacket } from '../types';
+import type { Channel, Contact, RawPacket, RawPacketHistoryPage } from '../types';
 
 const GROUP_TEXT_PACKET_HEX =
   '1500E69C7A89DD0AF6A2D69F5823B88F9720731E4B887C56932BF889255D8D926D99195927144323A42DD8A158F878B518B8304DF55E80501C7D02A9FFD578D3518283156BBA257BF8413E80A237393B2E4149BBBC864371140A9BBC4E23EB9BF203EF0D029214B3E3AAC3C0295690ACDB89A28619E7E5F22C83E16073AD679D25FA904D07E5ACF1DB5A7C77D7E1719FB9AE5BF55541EE0D7F59ED890E12CF0FEED6700818';
@@ -437,7 +439,7 @@ describe('RawPacketFeedView', () => {
     });
   });
 
-  it('opens a packet detail modal from the raw feed and decrypts channel messages when a key is loaded', () => {
+  it('opens packet details from the raw feed and decrypts channel messages when a key is loaded', () => {
     renderView({
       packets: [
         {
@@ -468,6 +470,34 @@ describe('RawPacketFeedView', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps the list clickable beside the packet details and closes on Escape', () => {
+    const packet = (id: number): RawPacket => ({
+      id,
+      observation_id: id,
+      timestamp: 1_700_000_000 + id,
+      data: GROUP_TEXT_PACKET_HEX,
+      decrypted: false,
+      payload_type: 'GroupText',
+      rssi: null,
+      snr: null,
+      decrypted_info: null,
+    });
+    renderView({ packets: [packet(1), packet(2)], channels: [TEST_CHANNEL] });
+    const rows = screen.getAllByRole('button', { name: /gt from flightless/i });
+
+    fireEvent.click(rows[0]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText(/Storage #1 /)).toBeInTheDocument();
+    expect(rows[0]).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(rows[1]);
+    expect(screen.getByText(/Storage #2 /)).toBeInTheDocument();
+    expect(rows[0]).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('Packet Details')).not.toBeInTheDocument();
+  });
+
   it('does not guess a channel name when multiple loaded channels collide on the group hash', () => {
     renderView({
       packets: [
@@ -491,5 +521,111 @@ describe('RawPacketFeedView', () => {
     expect(screen.getByText(/channel hash e6/i)).toBeInTheDocument();
     expect(screen.queryByText('#six77')).not.toBeInTheDocument();
     expect(screen.queryByText('#collision')).not.toBeInTheDocument();
+  });
+});
+
+describe('RawPacketFeedView stored ranges', () => {
+  const now = Math.floor(Date.now() / 1000);
+  const item = (id: number, hex: string) => ({
+    id,
+    timestamp: now - 60 + id,
+    data: hex.repeat(8),
+    decrypted: false,
+    decrypted_info: null,
+  });
+  const live = (id: number, hex: string): RawPacket => ({
+    ...item(id, hex),
+    payload_type: 'REQ',
+    snr: null,
+    rssi: null,
+  });
+  const chooseRange = (value: string) =>
+    fireEvent.change(screen.getByLabelText('Packet time range'), { target: { value } });
+  const row = (hex: string) => screen.queryByText(hex.repeat(8).toUpperCase());
+
+  beforeEach(() => resetRawPacketStore());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows only the range, ignores new live packets, and returns to Live', async () => {
+    const load = vi
+      .spyOn(api, 'getPacketHistory')
+      .mockResolvedValue({ packets: [item(1, 'a1')], has_more: false });
+    renderView({ packets: [live(50, 'c3')] });
+    expect(load).not.toHaveBeenCalled();
+
+    chooseRange('1h');
+    await waitFor(() => expect(row('a1')).toBeInTheDocument());
+    expect(row('c3')).toBeNull();
+    const { since, until } = load.mock.calls[0][0];
+    expect(until - since).toBe(3600);
+
+    act(() => recordRawPacket(live(51, 'd4')));
+    expect(row('d4')).toBeNull();
+    expect(screen.getByText(/1 stored packets/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /show stats/i }));
+    expect(screen.queryByLabelText('Stats window')).toBeNull();
+    expect(screen.getByText(/1 packets in/)).toHaveTextContent('1 packets in loaded range');
+
+    chooseRange('live');
+    expect(row('a1')).toBeNull();
+    expect(row('c3')).toBeInTheDocument();
+    expect(row('d4')).toBeInTheDocument();
+  });
+
+  it('discards a slow response after the range changes', async () => {
+    let resolveSlow: (page: RawPacketHistoryPage) => void = () => {};
+    const load = vi
+      .spyOn(api, 'getPacketHistory')
+      .mockReturnValueOnce(new Promise((resolve) => (resolveSlow = resolve)))
+      .mockResolvedValueOnce({ packets: [item(2, 'b2')], has_more: false });
+    renderView();
+    chooseRange('24h');
+    chooseRange('15m');
+    await waitFor(() => expect(row('b2')).toBeInTheDocument());
+    expect(load.mock.calls[0][1]?.aborted).toBe(true);
+
+    await act(async () => resolveSlow({ packets: [item(1, 'a1')], has_more: true }));
+    expect(row('a1')).toBeNull();
+    expect(row('b2')).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('pages to the cap and says the range is truncated', async () => {
+    let next = 100000;
+    const load = vi.spyOn(api, 'getPacketHistory').mockImplementation(async () => ({
+      packets: Array.from({ length: 1000 }, () => ({ ...item(0, 'a1'), id: next-- })),
+      has_more: true,
+    }));
+    renderView();
+    chooseRange('24h');
+    expect(await screen.findByText(/Only the newest 5,000 packets/)).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(HISTORY_PACKET_CAP / 1000);
+    expect(load.mock.calls[1][0].before?.id).toBe(99001);
+  });
+
+  it('shows empty and error states, and retries', async () => {
+    vi.spyOn(api, 'getPacketHistory')
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ packets: [], has_more: false });
+    renderView();
+    chooseRange('6h');
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No stored packets in this range.')).toBeInTheDocument();
+  });
+
+  it('rejects a reversed custom range without a request', async () => {
+    const load = vi
+      .spyOn(api, 'getPacketHistory')
+      .mockResolvedValue({ packets: [], has_more: false });
+    renderView();
+    chooseRange('custom');
+    await screen.findByText(/0 stored packets/);
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2024-01-02T00:00' } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2024-01-01T00:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load range' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('before the end time');
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

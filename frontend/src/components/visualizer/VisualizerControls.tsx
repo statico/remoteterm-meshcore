@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Checkbox } from '../ui/checkbox';
 import { PACKET_LEGEND_ITEMS } from '../../utils/visualizerUtils';
-import { NODE_LEGEND_ITEMS } from './shared';
+import { NODE_LEGEND_ITEMS, prefersReducedMotion } from './shared';
 
 interface VisualizerControlsProps {
   showControls: boolean;
@@ -36,6 +36,8 @@ interface VisualizerControlsProps {
   linkCount: number;
   onExpandContract: () => void;
   onClearAndReset: () => void;
+  /** A fixed snapshot: hides the controls that only act on live traffic. */
+  historical?: boolean;
 }
 
 export function VisualizerControls({
@@ -71,6 +73,7 @@ export function VisualizerControls({
   linkCount,
   onExpandContract,
   onClearAndReset,
+  historical = false,
 }: VisualizerControlsProps) {
   const [observationWindowInput, setObservationWindowInput] = useState(
     String(observationWindowSec)
@@ -213,112 +216,120 @@ export function VisualizerControls({
                         Heuristically group repeaters by traffic pattern
                       </span>
                     </label>
-                    <div className="flex items-center gap-2">
-                      <label
-                        htmlFor="observation-window-3d"
-                        className="text-muted-foreground"
-                        title="How long to wait for duplicate packets via different paths before animating"
-                      >
-                        Ack/echo listen window:
-                      </label>
-                      <input
-                        id="observation-window-3d"
-                        type="number"
-                        min="1"
-                        max="60"
-                        value={observationWindowInput}
-                        onChange={(e) => {
-                          const nextValue = e.target.value;
-                          setObservationWindowInput(nextValue);
-                          if (nextValue === '') return;
-                          const parsed = Number.parseInt(nextValue, 10);
-                          if (Number.isNaN(parsed)) return;
-                          setObservationWindowSec(Math.max(1, Math.min(60, parsed)));
-                        }}
-                        onBlur={() => {
-                          const parsed = Number.parseInt(observationWindowInput, 10);
-                          const nextValue = Number.isNaN(parsed)
-                            ? observationWindowSec
-                            : Math.max(1, Math.min(60, parsed));
-                          setObservationWindowInput(String(nextValue));
-                          if (nextValue !== observationWindowSec) {
-                            setObservationWindowSec(nextValue);
-                          }
-                        }}
-                        className="w-12 px-1 py-0.5 bg-background border border-border rounded text-xs text-center"
-                      />
-                      <span className="text-muted-foreground">sec</span>
-                    </div>
+                    {!historical && (
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="observation-window-3d"
+                          className="text-muted-foreground"
+                          title="How long to wait for duplicate packets via different paths before animating"
+                        >
+                          Ack/echo listen window:
+                        </label>
+                        <input
+                          id="observation-window-3d"
+                          type="number"
+                          min="1"
+                          max="60"
+                          value={observationWindowInput}
+                          onChange={(e) => {
+                            const nextValue = e.target.value;
+                            setObservationWindowInput(nextValue);
+                            if (nextValue === '') return;
+                            const parsed = Number.parseInt(nextValue, 10);
+                            if (Number.isNaN(parsed)) return;
+                            setObservationWindowSec(Math.max(1, Math.min(60, parsed)));
+                          }}
+                          onBlur={() => {
+                            const parsed = Number.parseInt(observationWindowInput, 10);
+                            const nextValue = Number.isNaN(parsed)
+                              ? observationWindowSec
+                              : Math.max(1, Math.min(60, parsed));
+                            setObservationWindowInput(String(nextValue));
+                            if (nextValue !== observationWindowSec) {
+                              setObservationWindowSec(nextValue);
+                            }
+                          }}
+                          className="w-12 px-1 py-0.5 bg-background border border-border rounded text-xs text-center"
+                        />
+                        <span className="text-muted-foreground">sec</span>
+                      </div>
+                    )}
                   </div>
                 </details>
                 <div className="border-t border-border pt-2 mt-1 flex flex-col gap-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={pruneStaleNodes}
-                      onCheckedChange={(c) => setPruneStaleNodes(c === true)}
-                    />
-                    <span title="Automatically remove nodes with no traffic within the configured window to keep the mesh manageable">
-                      Only show recently heard/in-a-path nodes
-                    </span>
-                  </label>
-                  {pruneStaleNodes && (
-                    <div className="flex items-center gap-2 pl-6">
-                      <label
-                        htmlFor="prune-window"
-                        className="text-muted-foreground whitespace-nowrap"
-                      >
-                        Window:
+                  {!historical && (
+                    <>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <Checkbox
+                          checked={pruneStaleNodes}
+                          onCheckedChange={(c) => setPruneStaleNodes(c === true)}
+                        />
+                        <span title="Automatically remove nodes with no traffic within the configured window to keep the mesh manageable">
+                          Only show recently heard/in-a-path nodes
+                        </span>
                       </label>
-                      <input
-                        id="prune-window"
-                        type="number"
-                        min={1}
-                        max={60}
-                        value={pruneWindowInput}
-                        onChange={(e) => {
-                          const nextValue = e.target.value;
-                          setPruneWindowInput(nextValue);
-                          if (nextValue === '') return;
-                          const parsed = Number.parseInt(nextValue, 10);
-                          if (Number.isNaN(parsed)) return;
-                          if (parsed >= 1 && parsed <= 60) setPruneStaleMinutes(parsed);
-                        }}
-                        onBlur={() => {
-                          const parsed = Number.parseInt(pruneWindowInput, 10);
-                          const nextValue =
-                            Number.isNaN(parsed) || parsed < 1 || parsed > 60
-                              ? pruneStaleMinutes
-                              : parsed;
-                          setPruneWindowInput(String(nextValue));
-                          if (nextValue !== pruneStaleMinutes) {
-                            setPruneStaleMinutes(nextValue);
-                          }
-                        }}
-                        className="w-14 rounded border border-border bg-background px-2 py-0.5 text-sm"
-                      />
-                      <span className="text-muted-foreground" aria-hidden="true">
-                        min
-                      </span>
-                    </div>
+                      {pruneStaleNodes && (
+                        <div className="flex items-center gap-2 pl-6">
+                          <label
+                            htmlFor="prune-window"
+                            className="text-muted-foreground whitespace-nowrap"
+                          >
+                            Window:
+                          </label>
+                          <input
+                            id="prune-window"
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={pruneWindowInput}
+                            onChange={(e) => {
+                              const nextValue = e.target.value;
+                              setPruneWindowInput(nextValue);
+                              if (nextValue === '') return;
+                              const parsed = Number.parseInt(nextValue, 10);
+                              if (Number.isNaN(parsed)) return;
+                              if (parsed >= 1 && parsed <= 60) setPruneStaleMinutes(parsed);
+                            }}
+                            onBlur={() => {
+                              const parsed = Number.parseInt(pruneWindowInput, 10);
+                              const nextValue =
+                                Number.isNaN(parsed) || parsed < 1 || parsed > 60
+                                  ? pruneStaleMinutes
+                                  : parsed;
+                              setPruneWindowInput(String(nextValue));
+                              if (nextValue !== pruneStaleMinutes) {
+                                setPruneStaleMinutes(nextValue);
+                              }
+                            }}
+                            className="w-14 rounded border border-border bg-background px-2 py-0.5 text-sm"
+                          />
+                          <span className="text-muted-foreground" aria-hidden="true">
+                            min
+                          </span>
+                        </div>
+                      )}
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <Checkbox
+                          checked={letEmDrift}
+                          onCheckedChange={(c) => setLetEmDrift(c === true)}
+                        />
+                        <span title="When enabled, the graph continuously reorganizes itself into a better layout">
+                          Let &apos;em drift
+                        </span>
+                      </label>
+                    </>
                   )}
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={letEmDrift}
-                      onCheckedChange={(c) => setLetEmDrift(c === true)}
-                    />
-                    <span title="When enabled, the graph continuously reorganizes itself into a better layout">
-                      Let &apos;em drift
-                    </span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={autoOrbit}
-                      onCheckedChange={(c) => setAutoOrbit(c === true)}
-                    />
-                    <span title="Automatically orbit the camera around the scene">
-                      Orbit the mesh
-                    </span>
-                  </label>
+                  {!(historical && prefersReducedMotion()) && (
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <Checkbox
+                        checked={autoOrbit}
+                        onCheckedChange={(c) => setAutoOrbit(c === true)}
+                      />
+                      <span title="Automatically orbit the camera around the scene">
+                        Orbit the mesh
+                      </span>
+                    </label>
+                  )}
                   <div className="flex flex-col gap-1 mt-1">
                     <label
                       htmlFor="viz-repulsion"
@@ -337,25 +348,27 @@ export function VisualizerControls({
                       className="w-full h-2 bg-border rounded-lg appearance-none cursor-pointer accent-primary"
                     />
                   </div>
-                  <div className="flex flex-col gap-1 mt-1">
-                    <label
-                      htmlFor="viz-packet-speed"
-                      className="text-muted-foreground"
-                      title="How fast particles travel along links. Higher values make packets move faster."
-                    >
-                      Packet speed: {particleSpeedMultiplier}x
-                    </label>
-                    <input
-                      id="viz-packet-speed"
-                      type="range"
-                      min="1"
-                      max="5"
-                      step="0.5"
-                      value={particleSpeedMultiplier}
-                      onChange={(e) => setParticleSpeedMultiplier(parseFloat(e.target.value))}
-                      className="w-full h-2 bg-border rounded-lg appearance-none cursor-pointer accent-primary"
-                    />
-                  </div>
+                  {!historical && (
+                    <div className="flex flex-col gap-1 mt-1">
+                      <label
+                        htmlFor="viz-packet-speed"
+                        className="text-muted-foreground"
+                        title="How fast particles travel along links. Higher values make packets move faster."
+                      >
+                        Packet speed: {particleSpeedMultiplier}x
+                      </label>
+                      <input
+                        id="viz-packet-speed"
+                        type="range"
+                        min="1"
+                        max="5"
+                        step="0.5"
+                        value={particleSpeedMultiplier}
+                        onChange={(e) => setParticleSpeedMultiplier(parseFloat(e.target.value))}
+                        className="w-full h-2 bg-border rounded-lg appearance-none cursor-pointer accent-primary"
+                      />
+                    </div>
+                  )}
                 </div>
                 <button
                   onClick={onExpandContract}
@@ -364,13 +377,15 @@ export function VisualizerControls({
                 >
                   Oooh Big Stretch!
                 </button>
-                <button
-                  onClick={onClearAndReset}
-                  className="mt-1 rounded border border-warning/40 bg-warning/10 px-3 py-1.5 text-warning text-xs transition-colors hover:bg-warning/20"
-                  title="Clear all nodes and links from the visualization - packets are preserved"
-                >
-                  Clear &amp; Reset
-                </button>
+                {!historical && (
+                  <button
+                    onClick={onClearAndReset}
+                    className="mt-1 rounded border border-warning/40 bg-warning/10 px-3 py-1.5 text-warning text-xs transition-colors hover:bg-warning/20"
+                    title="Clear all nodes and links from the visualization - packets are preserved"
+                  >
+                    Clear &amp; Reset
+                  </button>
+                )}
               </div>
               <div className="border-t border-border pt-2 mt-1">
                 <div>Nodes: {nodeCount}</div>

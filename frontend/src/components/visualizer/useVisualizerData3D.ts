@@ -39,10 +39,12 @@ import {
   PARTICLE_SPEED,
   type PendingPacket,
 } from '../../utils/visualizerUtils';
-import { type GraphLink, type GraphNode } from './shared';
+import { prefersReducedMotion, type GraphLink, type GraphNode } from './shared';
 
 export interface UseVisualizerData3DOptions {
   packets: RawPacket[];
+  /** Treat `packets` as one static snapshot: ingest it once, animate nothing. */
+  historical?: boolean;
   contacts: Contact[];
   config: RadioConfig | null;
   repeaterAdvertPaths: ContactAdvertPathSummary[];
@@ -70,6 +72,8 @@ export interface VisualizerData3D {
   expandContract: () => void;
   clearAndReset: () => void;
 }
+
+const REDUCED_MOTION_TICKS = 120;
 
 function buildInitialRenderNode(node: PacketNetworkNode): GraphNode {
   if (node.id === 'self') {
@@ -100,6 +104,7 @@ function buildInitialRenderNode(node: PacketNetworkNode): GraphNode {
 
 export function useVisualizerData3D({
   packets,
+  historical = false,
   contacts,
   config,
   repeaterAdvertPaths,
@@ -120,6 +125,8 @@ export function useVisualizerData3D({
   const linksRef = useRef<Map<string, GraphLink>>(new Map());
   const particlesRef = useRef<Particle[]>([]);
   const simulationRef = useRef<Simulation3D<GraphNode, GraphLink> | null>(null);
+  const snapshot = historical ? packets : null;
+  const ingestedSnapshotRef = useRef<RawPacket[] | null>(null);
   const processedRef = useRef<Set<string>>(new Set());
   const pendingRef = useRef<Map<string, PendingPacket>>(new Map());
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -204,29 +211,37 @@ export function useVisualizerData3D({
   useEffect(() => {
     const sim = simulationRef.current;
     if (!sim) return;
-    sim.alphaTarget(letEmDrift ? 0.05 : 0);
-  }, [letEmDrift]);
+    sim.alphaTarget(letEmDrift && !historical ? 0.05 : 0);
+  }, [historical, letEmDrift]);
 
-  const syncSimulation = useCallback(() => {
-    const sim = simulationRef.current;
-    if (!sim) return;
+  const syncSimulation = useCallback(
+    (alpha = 0.15) => {
+      const sim = simulationRef.current;
+      if (!sim) return;
 
-    const nodes = Array.from(nodesRef.current.values());
-    const links = Array.from(linksRef.current.values());
+      const nodes = Array.from(nodesRef.current.values());
+      const links = Array.from(linksRef.current.values());
 
-    sim.nodes(nodes);
-    const linkForce = sim.force('link') as ForceLink3D<GraphNode, GraphLink> | undefined;
-    linkForce?.links(links);
+      sim.nodes(nodes);
+      const linkForce = sim.force('link') as ForceLink3D<GraphNode, GraphLink> | undefined;
+      linkForce?.links(links);
 
-    sim.alpha(0.15).restart();
+      sim.alpha(alpha);
+      if (historical && prefersReducedMotion()) {
+        sim.stop().tick(REDUCED_MOTION_TICKS); // settle before drawing
+      } else {
+        sim.restart();
+      }
 
-    setStats((prev) =>
-      prev.nodes === nodes.length && prev.links === links.length
-        ? prev
-        : { ...prev, nodes: nodes.length, links: links.length }
-    );
-    setProjectionVersion((prev) => prev + 1);
-  }, []);
+      setStats((prev) =>
+        prev.nodes === nodes.length && prev.links === links.length
+          ? prev
+          : { ...prev, nodes: nodes.length, links: links.length }
+      );
+      setProjectionVersion((prev) => prev + 1);
+    },
+    [historical]
+  );
 
   const upsertRenderNode = useCallback(
     (node: PacketNetworkNode, existing?: GraphNode): GraphNode => {
@@ -260,41 +275,44 @@ export function useVisualizerData3D({
     []
   );
 
-  const rebuildRenderProjection = useCallback(() => {
-    const projection = projectPacketNetwork(networkStateRef.current, {
+  const rebuildRenderProjection = useCallback(
+    (alpha?: number) => {
+      const projection = projectPacketNetwork(networkStateRef.current, {
+        showAmbiguousNodes,
+        showAmbiguousPaths,
+        collapseLikelyKnownSiblingRepeaters,
+      });
+      const previousNodes = nodesRef.current;
+      const nextNodes = new Map<string, GraphNode>();
+
+      for (const [nodeId, node] of projection.nodes) {
+        nextNodes.set(nodeId, upsertRenderNode(node, previousNodes.get(nodeId)));
+      }
+
+      const nextLinks = new Map<string, GraphLink>();
+      for (const [key, link] of projection.links) {
+        nextLinks.set(key, {
+          source: link.sourceId,
+          target: link.targetId,
+          lastActivity: link.lastActivity,
+          hasDirectObservation: link.hasDirectObservation,
+          hasHiddenIntermediate: link.hasHiddenIntermediate,
+          hiddenHopLabels: [...link.hiddenHopLabels],
+        });
+      }
+
+      nodesRef.current = nextNodes;
+      linksRef.current = nextLinks;
+      syncSimulation(alpha);
+    },
+    [
+      collapseLikelyKnownSiblingRepeaters,
       showAmbiguousNodes,
       showAmbiguousPaths,
-      collapseLikelyKnownSiblingRepeaters,
-    });
-    const previousNodes = nodesRef.current;
-    const nextNodes = new Map<string, GraphNode>();
-
-    for (const [nodeId, node] of projection.nodes) {
-      nextNodes.set(nodeId, upsertRenderNode(node, previousNodes.get(nodeId)));
-    }
-
-    const nextLinks = new Map<string, GraphLink>();
-    for (const [key, link] of projection.links) {
-      nextLinks.set(key, {
-        source: link.sourceId,
-        target: link.targetId,
-        lastActivity: link.lastActivity,
-        hasDirectObservation: link.hasDirectObservation,
-        hasHiddenIntermediate: link.hasHiddenIntermediate,
-        hiddenHopLabels: [...link.hiddenHopLabels],
-      });
-    }
-
-    nodesRef.current = nextNodes;
-    linksRef.current = nextLinks;
-    syncSimulation();
-  }, [
-    collapseLikelyKnownSiblingRepeaters,
-    showAmbiguousNodes,
-    showAmbiguousPaths,
-    syncSimulation,
-    upsertRenderNode,
-  ]);
+      syncSimulation,
+      upsertRenderNode,
+    ]
+  );
 
   useEffect(() => {
     ensureSelfNode(networkStateRef.current, config?.name || 'Me');
@@ -305,8 +323,10 @@ export function useVisualizerData3D({
     syncSimulation();
   }, [config?.name, syncSimulation, upsertRenderNode]);
 
+  // Also runs when a snapshot is loaded, replaced or left, so modes never mix.
   useEffect(() => {
     processedRef.current.clear();
+    ingestedSnapshotRef.current = null;
     clearPacketNetworkState(networkStateRef.current, { selfName: config?.name || 'Me' });
     nodesRef.current.clear();
     linksRef.current.clear();
@@ -322,7 +342,14 @@ export function useVisualizerData3D({
 
     setStats({ processed: 0, animated: 0, nodes: selfNode ? 1 : 0, links: 0 });
     syncSimulation();
-  }, [config?.name, splitAmbiguousByTraffic, syncSimulation, upsertRenderNode, useAdvertPathHints]);
+  }, [
+    config?.name,
+    snapshot,
+    splitAmbiguousByTraffic,
+    syncSimulation,
+    upsertRenderNode,
+    useAdvertPathHints,
+  ]);
 
   useEffect(() => {
     rebuildRenderProjection();
@@ -356,6 +383,16 @@ export function useVisualizerData3D({
   }, []);
 
   useEffect(() => {
+    if (snapshot) {
+      if (ingestedSnapshotRef.current === snapshot) return;
+      ingestedSnapshotRef.current = snapshot;
+      for (const packet of snapshot) {
+        ingestPacketIntoPacketNetwork(networkStateRef.current, packetNetworkContext, packet);
+      }
+      rebuildRenderProjection(1);
+      return;
+    }
+
     let newProcessed = 0;
     let newAnimated = 0;
     let needsProjectionRebuild = false;
@@ -443,6 +480,7 @@ export function useVisualizerData3D({
     }
   }, [
     packets,
+    snapshot,
     packetNetworkContext,
     publishPacket,
     collapseLikelyKnownSiblingRepeaters,
@@ -576,7 +614,7 @@ export function useVisualizerData3D({
   }, []);
 
   useEffect(() => {
-    if (!pruneStaleNodes) return;
+    if (!pruneStaleNodes || historical) return;
 
     const staleMs = pruneStaleMinutes * 60 * 1000;
     const pruneIntervalMs = 1000;
@@ -589,7 +627,7 @@ export function useVisualizerData3D({
     }, pruneIntervalMs);
 
     return () => clearInterval(interval);
-  }, [pruneStaleMinutes, pruneStaleNodes, rebuildRenderProjection]);
+  }, [historical, pruneStaleMinutes, pruneStaleNodes, rebuildRenderProjection]);
 
   return {
     nodes: nodesRef.current,

@@ -1,16 +1,18 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 import { MeshCoreDecoder, Utils } from '@michaelhart/meshcore-decoder';
 
 import { RawPacketList } from './RawPacketList';
-import { RawPacketInspectorDialog } from './RawPacketDetailModal';
+import { DockedPacketInspector, RawPacketInspectorDialog } from './RawPacketDetailModal';
+import { PacketRangeDetails, PacketRangeSelect } from './PacketRangePicker';
 import { Button } from './ui/button';
 import type { Channel, Contact, RawPacket } from '../types';
 import {
   KNOWN_PAYLOAD_TYPES,
   RAW_PACKET_STATS_WINDOWS,
   buildRawPacketStatsSnapshot,
+  summarizeRawPacketForStats,
   type NeighborStat,
   type PacketTimelineBin,
   type RankedPacketStat,
@@ -19,6 +21,11 @@ import {
 } from '../utils/rawPacketStats';
 import { createDecoderOptions } from '../utils/rawPacketInspector';
 import { useRawPacketStatsSession, useRawPackets } from '../stores/rawPacketStore';
+import {
+  useInspectedPacket,
+  usePacketHistory,
+  type PacketHistory,
+} from '../hooks/usePacketHistory';
 import { getContactDisplayName } from '../utils/pubkey';
 import { cn } from '@/lib/utils';
 
@@ -526,9 +533,21 @@ function TimelineChart({
   );
 }
 
+function getEmptyMessage(history: PacketHistory['state'], loadedCount: number): string | undefined {
+  if (!history) return undefined;
+  if (history.status === 'loading') return 'Loading stored packets...';
+  if (history.status === 'error') return 'Stored packets could not be loaded.';
+  return loadedCount > 0
+    ? 'No packets in this range match the filters.'
+    : 'No stored packets in this range.';
+}
+
 export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps) {
-  const packets = useRawPackets();
-  const rawPacketStatsSession = useRawPacketStatsSession();
+  const livePackets = useRawPackets();
+  const liveStatsSession = useRawPacketStatsSession();
+  const history = usePacketHistory();
+  const historyState = history.state;
+  const packets = historyState ? historyState.packets : livePackets;
   const [statsOpen, setStatsOpen] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(min-width: 768px)').matches
@@ -536,7 +555,10 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
   );
   const [selectedWindow, setSelectedWindow] = useState<RawPacketStatsWindow>('10m');
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
-  const [selectedPacket, setSelectedPacket] = useState<RawPacket | null>(null);
+  const [selectedPacket, setSelectedPacket] = useInspectedPacket(historyState !== null);
+  const closeInspector = useCallback(() => setSelectedPacket(null), [setSelectedPacket]);
+  // The inspector takes the stats column while a packet is selected.
+  const statsVisible = statsOpen && selectedPacket === null;
   const [analyzeModalOpen, setAnalyzeModalOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [enabledTypes, setEnabledTypes] = useState<Set<string>>(() => new Set(KNOWN_PAYLOAD_TYPES));
@@ -547,16 +569,17 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
 
   const decoderOptions = useMemo(() => createDecoderOptions(channels), [channels]);
 
+  const allTypesEnabled = enabledTypes.size === KNOWN_PAYLOAD_TYPES.length;
+
+  // Only a type filter needs the decode, which is costly for a full historical range.
   const packetsWithTypes = useMemo(
     () =>
       packets.map((packet) => ({
         packet,
-        payloadType: getPacketTypeName(packet, decoderOptions),
+        payloadType: allTypesEnabled ? '' : getPacketTypeName(packet, decoderOptions),
       })),
-    [packets, decoderOptions]
+    [packets, decoderOptions, allTypesEnabled]
   );
-
-  const allTypesEnabled = enabledTypes.size === KNOWN_PAYLOAD_TYPES.length;
 
   const { query: hexQuery, invalid: hexInvalid } = useMemo(
     () => normalizeHexQuery(hexFilter),
@@ -606,13 +629,38 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
 
   useEffect(() => {
     setNowSec(Math.floor(Date.now() / 1000));
-  }, [packets, rawPacketStatsSession]);
+  }, [livePackets, liveStatsSession]);
 
-  const stats = useMemo(
-    () => buildRawPacketStatsSnapshot(rawPacketStatsSession, selectedWindow, nowSec),
-    [nowSec, rawPacketStatsSession, selectedWindow]
+  // A loaded range is a closed session: it starts and ends with the range, not now.
+  const historySession = useMemo<RawPacketStatsSessionState | null>(
+    () =>
+      historyState && {
+        sessionStartedAt:
+          (historyState.truncated ? historyState.packets[0].timestamp : historyState.since) * 1000,
+        totalObservedPackets: historyState.packets.length,
+        trimmedObservationCount: 0,
+        observations: statsOpen ? historyState.packets.map(summarizeRawPacketForStats) : [],
+      },
+    [historyState, statsOpen]
   );
-  const coverageMessage = getCoverageMessage(stats, rawPacketStatsSession);
+  const statsSession = historySession ?? liveStatsSession;
+  const statsWindow = historyState ? 'session' : selectedWindow;
+  const statsNowSec = historyState ? historyState.until : nowSec;
+  const stats = useMemo(
+    () => buildRawPacketStatsSnapshot(statsSession, statsWindow, statsNowSec),
+    [statsNowSec, statsSession, statsWindow]
+  );
+  const coverageMessage = historyState
+    ? {
+        tone: historyState.truncated ? 'warning' : 'default',
+        message: historyState.truncated
+          ? `Stats cover only the newest ${formatDuration(stats.coverageSeconds)} of this range.`
+          : 'Stats cover the loaded range. Signal strength is not stored.',
+      }
+    : getCoverageMessage(stats, liveStatsSession);
+  const subtitle = historyState
+    ? 'Stored packets'
+    : `Collecting stats since ${formatTimestamp(liveStatsSession.sessionStartedAt)}`;
   const strongestNeighbor = useMemo(() => {
     const topNeighbor = stats.strongestNeighbors[0];
     return topNeighbor ? resolveNeighbor(topNeighbor, contacts) : null;
@@ -640,11 +688,10 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-base text-foreground">Raw Packet Feed</h2>
-            <p className="hidden md:block text-xs text-muted-foreground">
-              Collecting stats since {formatTimestamp(rawPacketStatsSession.sessionStartedAt)}
-            </p>
+            <p className="hidden md:block text-xs text-muted-foreground">{subtitle}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <PacketRangeSelect history={history} />
             <Button
               type="button"
               variant="outline"
@@ -657,20 +704,23 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setStatsOpen((current) => !current)}
-              aria-expanded={statsOpen}
+              onClick={() => {
+                closeInspector();
+                setStatsOpen(!statsVisible);
+              }}
+              aria-expanded={statsVisible}
             >
-              {statsOpen ? (
+              {statsVisible ? (
                 <ChevronRight className="h-4 w-4" />
               ) : (
                 <ChevronLeft className="h-4 w-4" />
               )}
-              {statsOpen ? 'Hide Stats' : 'Show Stats'}
+              {statsVisible ? 'Hide Stats' : 'Show Stats'}
             </Button>
           </div>
         </div>
         <p className="md:hidden text-xs text-muted-foreground">
-          Collecting stats since {formatTimestamp(rawPacketStatsSession.sessionStartedAt)}
+          {subtitle}
           {!mobileFiltersOpen && (
             <>
               {' · '}
@@ -684,6 +734,11 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
             </>
           )}
         </p>
+
+        <PacketRangeDetails
+          history={history}
+          note="Each packet appears once, as first heard, without RSSI or SNR."
+        />
 
         {mobileFiltersOpen && (
           <FeedFilterControls
@@ -721,24 +776,40 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <div className={cn('min-h-0 min-w-0 flex-1', statsOpen && 'md:border-r md:border-border')}>
+        <div
+          className={cn(
+            'min-h-0 min-w-0 flex-1',
+            (statsVisible || selectedPacket) && 'md:border-r md:border-border'
+          )}
+        >
           <RawPacketList
             packets={filteredPackets}
             channels={channels}
             onPacketClick={setSelectedPacket}
-            autoScroll={autoScroll}
+            selectedPacket={selectedPacket}
+            // Hold still while inspecting so the next row can be clicked.
+            autoScroll={autoScroll && selectedPacket === null}
+            emptyMessage={getEmptyMessage(historyState, packets.length)}
           />
         </div>
 
         <aside
           className={cn(
             'shrink-0 overflow-hidden border-t border-border transition-all duration-300 md:border-l md:border-t-0',
-            statsOpen
-              ? 'max-h-[42rem] md:max-h-none md:w-1/2 md:min-w-[30rem]'
-              : 'max-h-0 md:w-0 md:min-w-0 border-transparent'
+            selectedPacket
+              ? 'h-[55dvh] md:h-auto md:w-1/2 md:min-w-[30rem]'
+              : statsVisible
+                ? 'max-h-[42rem] md:max-h-none md:w-1/2 md:min-w-[30rem]'
+                : 'max-h-0 md:w-0 md:min-w-0 border-transparent'
           )}
         >
-          {statsOpen ? (
+          {selectedPacket ? (
+            <DockedPacketInspector
+              packet={selectedPacket}
+              channels={channels}
+              onClose={closeInspector}
+            />
+          ) : statsVisible ? (
             <div className="h-full overflow-y-auto bg-background p-4 [contain:layout_paint]">
               <div className="break-inside-avoid rounded-lg border border-border/70 bg-card/70 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -757,30 +828,37 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
                       {coverageMessage.message}
                     </div>
                   </div>
-                  <label className="flex items-center gap-2 text-sm text-foreground">
-                    <span className="text-muted-foreground">Window</span>
-                    <select
-                      value={selectedWindow}
-                      onChange={(event) =>
-                        setSelectedWindow(event.target.value as RawPacketStatsWindow)
-                      }
-                      className="rounded-md border border-input bg-background px-2 py-1 text-sm"
-                      aria-label="Stats window"
-                    >
-                      {RAW_PACKET_STATS_WINDOWS.map((option) => (
-                        <option key={option} value={option}>
-                          {WINDOW_LABELS[option]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {!historyState && (
+                    <label className="flex items-center gap-2 text-sm text-foreground">
+                      <span className="text-muted-foreground">Window</span>
+                      <select
+                        value={selectedWindow}
+                        onChange={(event) =>
+                          setSelectedWindow(event.target.value as RawPacketStatsWindow)
+                        }
+                        className="rounded-md border border-input bg-background px-2 py-1 text-sm"
+                        aria-label="Stats window"
+                      >
+                        {RAW_PACKET_STATS_WINDOWS.map((option) => (
+                          <option key={option} value={option}>
+                            {WINDOW_LABELS[option]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
                 <div className="mt-2 text-xs text-muted-foreground">
                   {stats.packetCount.toLocaleString()} packets in{' '}
-                  {WINDOW_LABELS[selectedWindow].toLowerCase()} window
-                  {' · '}
-                  {rawPacketStatsSession.totalObservedPackets.toLocaleString()} observed this
-                  session
+                  {historyState ? (
+                    'loaded range'
+                  ) : (
+                    <>
+                      {WINDOW_LABELS[selectedWindow].toLowerCase()} window
+                      {' · '}
+                      {liveStatsSession.totalObservedPackets.toLocaleString()} observed this session
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -885,19 +963,6 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
           ) : null}
         </aside>
       </div>
-
-      <RawPacketInspectorDialog
-        open={selectedPacket !== null}
-        onOpenChange={(isOpen) => !isOpen && setSelectedPacket(null)}
-        channels={channels}
-        source={
-          selectedPacket
-            ? { kind: 'packet', packet: selectedPacket }
-            : { kind: 'loading', message: 'Loading packet...' }
-        }
-        title="Packet Details"
-        description="Detailed byte and field breakdown for the selected raw packet."
-      />
 
       <RawPacketInspectorDialog
         open={analyzeModalOpen}

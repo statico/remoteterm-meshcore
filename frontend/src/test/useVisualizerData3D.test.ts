@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PayloadType } from '@michaelhart/meshcore-decoder';
 
@@ -21,6 +21,7 @@ vi.mock('../utils/visualizerUtils', async () => {
   };
 });
 
+import * as packetNetworkGraph from '../networkGraph/packetNetworkGraph';
 import { useVisualizerData3D } from '../components/visualizer/useVisualizerData3D';
 
 function createConfig(publicKey: string): RadioConfig {
@@ -444,5 +445,64 @@ describe('useVisualizerData3D', () => {
 
     expect(result.current.links.size).toBe(0);
     expect(Array.from(result.current.nodes.keys())).toEqual(['self']);
+  });
+});
+
+describe('useVisualizerData3D historical snapshots', () => {
+  const options = {
+    contacts: [createContact('aaaaaaaaaaaa'.padEnd(64, '0'), 'Alice')],
+    config: createConfig('ffffffffffff'.padEnd(64, '0')),
+    repeaterAdvertPaths: [],
+    showAmbiguousPaths: true,
+    showAmbiguousNodes: false,
+    useAdvertPathHints: false,
+    collapseLikelyKnownSiblingRepeaters: true,
+    splitAmbiguousByTraffic: false,
+    chargeStrength: -200,
+    letEmDrift: true,
+    particleSpeedMultiplier: 1,
+    observationWindowSec: 1,
+    pruneStaleNodes: true,
+    pruneStaleMinutes: 1,
+  };
+
+  it('ingests a large batch once, never animates or prunes, and resets on switch', () => {
+    vi.useFakeTimers();
+    const ingest = vi.spyOn(packetNetworkGraph, 'ingestPacketIntoPacketNetwork');
+    try {
+      packetFixtures.set('snapshot', {
+        payloadType: PayloadType.TextMessage,
+        messageHash: 'snapshot',
+        pathBytes: ['32'],
+        srcHash: 'aaaaaaaaaaaa',
+        dstHash: 'ffffffffffff',
+        advertPubkey: null,
+        groupTextSender: null,
+        anonRequestPubkey: null,
+      });
+      const packets = Array.from({ length: 1500 }, (_, i) =>
+        createPacket('snapshot', { id: i + 1 })
+      );
+      const { result, rerender, unmount } = renderHook(
+        (props: Parameters<typeof useVisualizerData3D>[0]) => useVisualizerData3D(props),
+        { initialProps: { ...options, packets, historical: true } }
+      );
+      expect(ingest).toHaveBeenCalledTimes(1500);
+      expect(result.current.links.size).toBe(2);
+
+      // A contact update arrives over the WebSocket while the snapshot is open.
+      rerender({ ...options, contacts: [...options.contacts], packets, historical: true });
+      act(() => vi.advanceTimersByTime(3000));
+      expect(ingest).toHaveBeenCalledTimes(1500);
+      expect(result.current.particles).toHaveLength(0);
+      expect(result.current.links.size).toBe(2);
+
+      rerender({ ...options, packets: [], historical: false });
+      expect(Array.from(result.current.nodes.keys())).toEqual(['self']);
+      unmount();
+    } finally {
+      ingest.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

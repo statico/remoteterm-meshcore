@@ -89,3 +89,7 @@ export function normalizePacketTimestampMs(timestamp: number | null | undefined)
   const ts = Number(timestamp);
   return ts > 1_000_000_000_000 ? ts : ts * 1000;
 }
+
+export function prefersReducedMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}

@@ -614,3 +614,97 @@ class TestMaintenanceEndpoint:
         )
 
         assert response.status_code == 422
+
+
+class TestPacketHistory:
+    """Test GET /api/packets."""
+
+    @pytest.mark.asyncio
+    async def test_range_is_inclusive_and_newest_first(self, test_db, client):
+        ids = [
+            (await RawPacketRepository.create(f"p{ts}".encode(), ts))[0]
+            for ts in (99, 100, 150, 200, 201)
+        ]
+        response = await client.get("/api/packets?since=100&until=200")
+        assert response.status_code == 200
+        body = response.json()
+        assert [p["id"] for p in body["packets"]] == [ids[3], ids[2], ids[1]]
+        assert body["has_more"] is False
+
+    @pytest.mark.asyncio
+    async def test_pages_cover_the_range_once_across_timestamp_ties(self, test_db, client):
+        # Ids deliberately disagree with timestamp order.
+        for i in range(23):
+            await RawPacketRepository.create(f"p{i}".encode(), 1000 - i // 5)
+        seen: list[tuple[int, int]] = []
+        cursor = ""
+        while True:
+            body = (await client.get(f"/api/packets?since=0&until=1000&limit=4{cursor}")).json()
+            assert len(body["packets"]) <= 4
+            seen += [(p["timestamp"], p["id"]) for p in body["packets"]]
+            if not body["has_more"]:
+                break
+            cursor = f"&before_timestamp={seen[-1][0]}&before_id={seen[-1][1]}"
+        assert len(set(seen)) == 23
+        assert seen == sorted(seen, reverse=True)
+
+    @pytest.mark.asyncio
+    async def test_cursor_cannot_escape_the_range(self, test_db, client):
+        await RawPacketRepository.create(b"inside", 100)
+        await RawPacketRepository.create(b"outside", 300)
+        url = "/api/packets?since=50&until=200&before_timestamp=999&before_id=999"
+        body = (await client.get(url)).json()
+        assert [p["timestamp"] for p in body["packets"]] == [100]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            ("", 422),
+            ("since=1", 422),
+            ("since=x&until=2", 422),
+            ("since=-1&until=2", 422),
+            ("since=1&until=99999999999999999999", 422),
+            ("since=1&until=2&limit=0", 422),
+            ("since=1&until=2&limit=1001", 422),
+            ("since=3&until=2", 400),
+            ("since=1&until=2&before_id=5", 400),
+            ("since=1&until=2&before_timestamp=5", 400),
+        ],
+    )
+    async def test_rejects_bad_parameters(self, test_db, client, query, expected):
+        assert (await client.get(f"/api/packets?{query}")).status_code == expected
+
+    @pytest.mark.asyncio
+    async def test_linked_packets_carry_identity_but_not_message_text(self, test_db, client):
+        key = "AB" * 16
+        await ChannelRepository.upsert(key=key, name="#test", is_hashtag=True)
+        chan_id, _ = await RawPacketRepository.create(b"chan", 100)
+        dm_id, _ = await RawPacketRepository.create(b"dm", 101)
+        for packet_id, kind, conversation in ((chan_id, "CHAN", key), (dm_id, "PRIV", "cd" * 32)):
+            message_id = await MessageRepository.create(
+                msg_type=kind,
+                text="secret text",
+                conversation_key=conversation,
+                sender_timestamp=1,
+                received_at=1,
+                sender_name="Alice",
+                sender_key="ef" * 32,
+            )
+            assert message_id is not None
+            await RawPacketRepository.mark_decrypted(packet_id, message_id)
+        response = await client.get("/api/packets?since=0&until=200")
+        assert "secret text" not in response.text
+        for item in response.json()["packets"]:
+            detail = (await client.get(f"/api/packets/{item['id']}")).json()
+            assert item["decrypted"] is True
+            for field, value in item["decrypted_info"].items():
+                assert value in (None, detail["decrypted_info"][field])
+        dm, chan = response.json()["packets"]
+        assert chan["decrypted_info"]["channel_name"] == "#test"
+        assert dm["decrypted_info"]["contact_key"] == "cd" * 32
+
+    @pytest.mark.asyncio
+    async def test_detail_route_still_resolves(self, test_db, client):
+        packet_id, _ = await RawPacketRepository.create(b"x", 100)
+        assert (await client.get(f"/api/packets/{packet_id}")).json()["id"] == packet_id

@@ -2,42 +2,47 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { VisualizerControls } from '../components/visualizer/VisualizerControls';
 
+function renderControls(historical = false) {
+  return render(
+    <VisualizerControls
+      showControls
+      setShowControls={vi.fn()}
+      showAmbiguousPaths={false}
+      setShowAmbiguousPaths={vi.fn()}
+      showAmbiguousNodes={false}
+      setShowAmbiguousNodes={vi.fn()}
+      useAdvertPathHints={false}
+      setUseAdvertPathHints={vi.fn()}
+      collapseLikelyKnownSiblingRepeaters={false}
+      setCollapseLikelyKnownSiblingRepeaters={vi.fn()}
+      splitAmbiguousByTraffic={false}
+      setSplitAmbiguousByTraffic={vi.fn()}
+      observationWindowSec={5}
+      setObservationWindowSec={vi.fn()}
+      pruneStaleNodes
+      setPruneStaleNodes={vi.fn()}
+      pruneStaleMinutes={10}
+      setPruneStaleMinutes={vi.fn()}
+      letEmDrift={false}
+      setLetEmDrift={vi.fn()}
+      autoOrbit={false}
+      setAutoOrbit={vi.fn()}
+      chargeStrength={-100}
+      setChargeStrength={vi.fn()}
+      particleSpeedMultiplier={1}
+      setParticleSpeedMultiplier={vi.fn()}
+      nodeCount={0}
+      linkCount={0}
+      onExpandContract={vi.fn()}
+      onClearAndReset={vi.fn()}
+      historical={historical}
+    />
+  );
+}
+
 describe('VisualizerControls', () => {
   it('allows clearing numeric inputs while editing', () => {
-    render(
-      <VisualizerControls
-        showControls
-        setShowControls={vi.fn()}
-        showAmbiguousPaths={false}
-        setShowAmbiguousPaths={vi.fn()}
-        showAmbiguousNodes={false}
-        setShowAmbiguousNodes={vi.fn()}
-        useAdvertPathHints={false}
-        setUseAdvertPathHints={vi.fn()}
-        collapseLikelyKnownSiblingRepeaters={false}
-        setCollapseLikelyKnownSiblingRepeaters={vi.fn()}
-        splitAmbiguousByTraffic={false}
-        setSplitAmbiguousByTraffic={vi.fn()}
-        observationWindowSec={5}
-        setObservationWindowSec={vi.fn()}
-        pruneStaleNodes
-        setPruneStaleNodes={vi.fn()}
-        pruneStaleMinutes={10}
-        setPruneStaleMinutes={vi.fn()}
-        letEmDrift={false}
-        setLetEmDrift={vi.fn()}
-        autoOrbit={false}
-        setAutoOrbit={vi.fn()}
-        chargeStrength={-100}
-        setChargeStrength={vi.fn()}
-        particleSpeedMultiplier={1}
-        setParticleSpeedMultiplier={vi.fn()}
-        nodeCount={0}
-        linkCount={0}
-        onExpandContract={vi.fn()}
-        onClearAndReset={vi.fn()}
-      />
-    );
+    renderControls();
 
     const observationInput = screen.getByLabelText('Ack/echo listen window:') as HTMLInputElement;
     const pruneInput = screen.getByLabelText('Window:') as HTMLInputElement;
@@ -47,5 +52,20 @@ describe('VisualizerControls', () => {
 
     expect(observationInput.value).toBe('');
     expect(pruneInput.value).toBe('');
+  });
+
+  it('hides live-only controls for a historical snapshot', () => {
+    renderControls(true);
+
+    expect(screen.getByText(/^Repulsion/)).toBeInTheDocument();
+    for (const label of [
+      'Ack/echo listen window:',
+      /Only show recently heard/,
+      /drift$/,
+      /^Packet speed/,
+      'Clear & Reset',
+    ]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
   });
 });

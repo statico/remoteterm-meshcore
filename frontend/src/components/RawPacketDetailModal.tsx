@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { X } from 'lucide-react';
 import { ChannelCrypto, PayloadType } from '@michaelhart/meshcore-decoder';
 
 import type { Channel, RawPacket } from '../types';
@@ -57,6 +58,8 @@ interface RawPacketInspectionPanelProps {
   packet: RawPacket;
   signalOverride?: SignalOverride;
   channels: Channel[];
+  /** One column at any viewport width, for narrow docked hosts. */
+  stacked?: boolean;
 }
 
 interface FieldPaletteEntry {
@@ -592,6 +595,7 @@ function RawPacketInspectionPanel({
   packet,
   channels,
   signalOverride,
+  stacked = false,
 }: RawPacketInspectionPanelProps) {
   const decoderOptions = useMemo(() => createDecoderOptions(channels), [channels]);
   const groupTextCandidates = useMemo(
@@ -621,7 +625,9 @@ function RawPacketInspectionPanel({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-3">
-      <div className="grid gap-2 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+      <div
+        className={cn('grid gap-2', !stacked && 'lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]')}
+      >
         <section className="rounded-lg border border-border/70 bg-card/70 p-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
@@ -655,10 +661,12 @@ function RawPacketInspectionPanel({
 
         <section
           className={cn(
-            'grid gap-2 lg:grid-cols-1',
-            inspection.decoded?.transportCodes
-              ? 'sm:grid-cols-2 xl:grid-cols-4'
-              : 'sm:grid-cols-3 xl:grid-cols-3'
+            'grid gap-2',
+            !stacked && 'lg:grid-cols-1',
+            !stacked &&
+              (inspection.decoded?.transportCodes
+                ? 'sm:grid-cols-2 xl:grid-cols-4'
+                : 'sm:grid-cols-3 xl:grid-cols-3')
           )}
         >
           <CompactMetaCard
@@ -740,7 +748,12 @@ function RawPacketInspectionPanel({
         </div>
       </div>
 
-      <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+      <div
+        className={cn(
+          'mt-3 grid gap-3',
+          !stacked && 'xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]'
+        )}
+      >
         <FieldSection
           title="Packet fields"
           fields={packetDisplayFields}
@@ -758,6 +771,46 @@ function RawPacketInspectionPanel({
         />
       </div>
     </div>
+  );
+}
+
+/** Non-modal inspector: the packet list beside it stays clickable. */
+export function DockedPacketInspector({
+  packet,
+  channels,
+  onClose,
+}: {
+  packet: RawPacket;
+  channels: Channel[];
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <section
+      aria-label="Packet Details"
+      className="flex h-full min-h-0 flex-col bg-background [contain:layout_paint]"
+    >
+      <div className="flex items-center justify-between border-b border-border px-4 py-2">
+        <h3 className="text-sm font-semibold text-foreground">Packet Details</h3>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          aria-label="Close packet details"
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </div>
+      <RawPacketInspectionPanel packet={packet} channels={channels} stacked />
+    </section>
   );
 }
 

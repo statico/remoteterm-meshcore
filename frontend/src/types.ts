@@ -381,6 +381,11 @@ export interface RawPacket {
   region?: string | null;
 }
 
+export interface RawPacketHistoryPage {
+  packets: Pick<RawPacket, 'id' | 'timestamp' | 'data' | 'decrypted' | 'decrypted_info'>[];
+  has_more: boolean;
+}
+
 export interface AppSettings {
   max_radio_contacts: number;
   auto_decrypt_dm_on_advert: boolean;

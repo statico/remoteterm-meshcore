@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from hashlib import sha256
+from sqlite3 import Row
 
 from app.database import Database, db
 from app.decoder import PayloadType, extract_payload, get_packet_payload_type
@@ -205,6 +206,37 @@ class RawPacketRepository:
         if not row:
             return None
         return (row["id"], bytes(row["data"]), row["timestamp"], row["message_id"])
+
+    @staticmethod
+    async def list_range(
+        since: int, until: int, limit: int, before: tuple[int, int] | None = None
+    ) -> list[Row]:
+        """Packets with since <= timestamp <= until, newest first, at most ``limit``.
+
+        ``before`` is the (timestamp, id) of the last row of the previous page.
+        Folding ``until`` into that keyset leaves one upper bound, so every page
+        is a single seek on idx_raw_packets_timestamp. The joins are primary-key
+        lookups, done only for rows inside LIMIT.
+        """
+        end = (until + 1, 0)  # row ids start at 1
+        if before is not None:
+            end = min(end, before)
+        async with db.readonly() as conn:
+            async with conn.execute(
+                """
+                SELECT r.id, r.timestamp, r.data, r.message_id,
+                       m.type, m.conversation_key, m.sender_name, m.sender_key,
+                       c.name AS channel_name
+                FROM raw_packets r
+                LEFT JOIN messages m ON m.id = r.message_id
+                LEFT JOIN channels c ON m.type = 'CHAN' AND c.key = UPPER(m.conversation_key)
+                WHERE r.timestamp >= ? AND (r.timestamp, r.id) < (?, ?)
+                ORDER BY r.timestamp DESC, r.id DESC
+                LIMIT ?
+                """,
+                (since, *end, limit),
+            ) as cursor:
+                return list(await cursor.fetchall())
 
     @staticmethod
     async def prune_old_undecrypted(max_age_days: int) -> int:

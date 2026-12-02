@@ -66,4 +66,15 @@ describe('RawPacketList', () => {
       delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
     }
   });
+
+  it('shows the date only on packets that are not from today', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const day = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+    render(
+      <RawPacketList packets={[createPacket({ id: 1 }), createPacket({ id: 2, timestamp: now })]} />
+    );
+
+    expect(screen.getByText(new RegExp(`^${day.format(1700000000_000)}, `))).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(`^${day.format(now * 1000)}, `))).not.toBeInTheDocument();
+  });
 });

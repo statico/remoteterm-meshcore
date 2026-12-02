@@ -537,6 +537,25 @@ class RawPacketDetail(BaseModel):
     )
 
 
+class RawPacketHistoryItem(BaseModel):
+    """One stored packet in a range listing.
+
+    Deliberately lean: message text and region detail stay on
+    ``GET /packets/{packet_id}``, fetched when a packet is inspected.
+    """
+
+    id: int
+    timestamp: int
+    data: str = Field(description="Hex-encoded packet data")
+    decrypted: bool = False
+    decrypted_info: RawPacketDecryptedInfo | None = None
+
+
+class RawPacketHistoryPage(BaseModel):
+    packets: list[RawPacketHistoryItem] = Field(description="Newest first")
+    has_more: bool = Field(description="True when older packets remain in the range")
+
+
 class SendMessageRequest(BaseModel):
     text: str = Field(min_length=1)
 

@@ -445,6 +445,11 @@ export function ContactInfoPane({
                 >
                   {contact.lat!.toFixed(5)}, {contact.lon!.toFixed(5)}
                 </span>
+                <LocationMiniMap
+                  lat={contact.lat!}
+                  lon={contact.lon!}
+                  label={contact.name ?? contact.public_key.slice(0, 12)}
+                />
               </div>
             )}
 
@@ -653,6 +658,37 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
     <h3 className="text-[0.625rem] uppercase tracking-wider text-muted-foreground font-medium mb-1.5">
       {children}
     </h3>
+  );
+}
+
+function LocationMiniMap({ lat, lon, label }: { lat: number; lon: number; label: string }) {
+  return (
+    <div className="isolate mt-2 h-48 rounded border border-border overflow-hidden">
+      {/* Leaflet ignores center changes after mount. Wheel zoom would trap pane scrolling. */}
+      <MapContainer
+        key={`${lat},${lon}`}
+        center={[lat, lon]}
+        zoom={13}
+        scrollWheelZoom={false}
+        className="h-full w-full"
+        style={{ background: '#1a1a2e' }}
+      >
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          referrerPolicy="strict-origin-when-cross-origin"
+        />
+        <CircleMarker
+          center={[lat, lon]}
+          radius={7}
+          pathOptions={{ color: '#1d4ed8', fillColor: '#3b82f6', fillOpacity: 1, weight: 2 }}
+        >
+          <Popup>
+            <span className="text-sm">{label}</span>
+          </Popup>
+        </CircleMarker>
+      </MapContainer>
+    </div>
   );
 }
 
@@ -1174,36 +1210,11 @@ function ContactTelemetrySection({
                     GPS: {gpsValue!.latitude.toFixed(5)}, {gpsValue!.longitude.toFixed(5)}
                   </button>
                   {mapExpanded && (
-                    <div className="mt-1 h-48 rounded border border-border overflow-hidden">
-                      <MapContainer
-                        center={[gpsValue!.latitude, gpsValue!.longitude]}
-                        zoom={13}
-                        className="h-full w-full"
-                        style={{ background: '#1a1a2e' }}
-                      >
-                        <TileLayer
-                          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                          referrerPolicy="strict-origin-when-cross-origin"
-                        />
-                        <CircleMarker
-                          center={[gpsValue!.latitude, gpsValue!.longitude]}
-                          radius={7}
-                          pathOptions={{
-                            color: '#1d4ed8',
-                            fillColor: '#3b82f6',
-                            fillOpacity: 1,
-                            weight: 2,
-                          }}
-                        >
-                          <Popup>
-                            <span className="text-sm">
-                              {contact.name ?? contact.public_key.slice(0, 12)}
-                            </span>
-                          </Popup>
-                        </CircleMarker>
-                      </MapContainer>
-                    </div>
+                    <LocationMiniMap
+                      lat={gpsValue!.latitude}
+                      lon={gpsValue!.longitude}
+                      label={contact.name ?? contact.public_key.slice(0, 12)}
+                    />
                   )}
                 </div>
               )}

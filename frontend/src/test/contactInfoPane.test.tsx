@@ -30,7 +30,7 @@ vi.mock('../components/ContactAvatar', () => ({
 }));
 
 vi.mock('react-leaflet', () => ({
-  MapContainer: () => null,
+  MapContainer: () => <div data-testid="map" />,
   TileLayer: () => null,
   CircleMarker: () => null,
   Popup: () => null,
@@ -139,6 +139,20 @@ describe('ContactInfoPane', () => {
       expect(screen.queryByText('Hop Width')).not.toBeInTheDocument();
       expect(screen.getByText('Flood')).toBeInTheDocument();
     });
+  });
+
+  it('shows a map only for contacts with a location', async () => {
+    const located = createContact({ lat: 37.8, lon: -122.3 });
+    getContactAnalytics.mockResolvedValue(createAnalytics(located));
+    const { unmount } = render(<ContactInfoPane {...baseProps} contactKey={located.public_key} />);
+    expect(await screen.findByTestId('map')).toBeInTheDocument();
+    unmount();
+
+    const unlocated = createContact({ lat: null, lon: null });
+    getContactAnalytics.mockResolvedValue(createAnalytics(unlocated));
+    render(<ContactInfoPane {...baseProps} contactKey={unlocated.public_key} />);
+    await screen.findByText(unlocated.public_key);
+    expect(screen.queryByTestId('map')).not.toBeInTheDocument();
   });
 
   it('shows forced routing override and learned route separately', async () => {

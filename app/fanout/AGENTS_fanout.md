@@ -219,7 +219,17 @@ Three changes needed:
 
 **a)** Add to `_VALID_TYPES` set:
 ```python
-_VALID_TYPES = {"mqtt_private", "mqtt_community", "bot", "webhook", "apprise", "pushbullet", "pushover", "sqs", "my_type"}
+_VALID_TYPES = {
+    "mqtt_private",
+    "mqtt_community",
+    "bot",
+    "webhook",
+    "apprise",
+    "pushbullet",
+    "pushover",
+    "sqs",
+    "my_type",
+}
 ```
 
 **b)** Add a validation function:

@@ -1,3 +1,7 @@
+## [3.28.0] - 2026-12-03
+
+* Feature: Apprise, Pushover and Pushbullet let you choose all messages, mentions only, or none for each channel (#13)
+
 ## [3.27.0] - 2026-12-02
 
 * Feature: Browse stored packets by time range in the packet feed and mesh visualizer (#10, #11)

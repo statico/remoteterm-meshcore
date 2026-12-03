@@ -2275,14 +2275,105 @@ function PillsSearchList({
   );
 }
 
+type ChannelAlertLevel = 'all' | 'mentions' | 'none';
+
+const CHANNEL_ALERT_LABELS: Record<ChannelAlertLevel, string> = {
+  all: 'All messages',
+  mentions: 'Mentions only',
+  none: 'None',
+};
+
+function ChannelAlertList({
+  channels,
+  getLevel,
+  onSetLevel,
+}: {
+  channels: Channel[];
+  getLevel: (key: string) => ChannelAlertLevel;
+  onSetLevel: (keys: string[], level: ChannelAlertLevel) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const searchLower = search.toLowerCase().trim();
+  const filtered = channels
+    .filter(
+      (ch) =>
+        ch.name.toLowerCase().includes(searchLower) || ch.key.toLowerCase().startsWith(searchLower)
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const levels = Object.keys(CHANNEL_ALERT_LABELS) as ChannelAlertLevel[];
+
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <Label className="text-xs">Channels</Label>
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          Set every channel:
+          {levels.map((level) => (
+            <button
+              key={level}
+              type="button"
+              className="hover:text-foreground transition-colors"
+              onClick={() =>
+                onSetLevel(
+                  channels.map((ch) => ch.key),
+                  level
+                )
+              }
+            >
+              {CHANNEL_ALERT_LABELS[level]}
+            </button>
+          ))}
+        </span>
+      </div>
+      <Input
+        type="text"
+        placeholder={`Search ${channels.length} channel${channels.length === 1 ? '' : 's'}...`}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        className="h-8 text-sm"
+      />
+      <div className="max-h-48 overflow-y-auto space-y-1 rounded border border-border p-2">
+        {filtered.length === 0 ? (
+          <p className="text-[0.8125rem] text-muted-foreground italic py-1">
+            No channels match &ldquo;{search}&rdquo;
+          </p>
+        ) : (
+          filtered.map((ch) => (
+            <label key={ch.key} className="flex items-center justify-between gap-2 text-sm">
+              <span className="truncate">{ch.name}</span>
+              <select
+                aria-label={`Alerts for ${ch.name}`}
+                value={getLevel(ch.key)}
+                onChange={(e) => onSetLevel([ch.key], e.target.value as ChannelAlertLevel)}
+                className="h-7 shrink-0 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                {levels.map((level) => (
+                  <option key={level} value={level}>
+                    {CHANNEL_ALERT_LABELS[level]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ScopeSelector({
   scope,
   onChange,
   showRawPackets = false,
+  alertConfig,
+  onAlertConfigChange,
 }: {
   scope: Record<string, unknown>;
   onChange: (scope: Record<string, unknown>) => void;
   showRawPackets?: boolean;
+  /** Config blob with mentions_only settings; turns the channel list into per-channel alert levels */
+  alertConfig?: Record<string, unknown>;
+  onAlertConfigChange?: (config: Record<string, unknown>) => void;
 }) {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -2361,6 +2452,42 @@ function ScopeSelector({
     onChange({ ...scope, messages: buildMessages(selectedChannels, current) });
   };
 
+  const mentionsDefault = alertConfig?.mentions_only === true;
+  const mentionOverrides = (alertConfig?.channel_mentions_only ?? {}) as Record<string, boolean>;
+
+  const getChannelLevel = (key: string): ChannelAlertLevel => {
+    const listed = selectedChannels.includes(key);
+    if (mode === 'only' ? !listed : listed) return 'none';
+    return (mentionOverrides[key] ?? mentionsDefault) ? 'mentions' : 'all';
+  };
+
+  // "None" lives in the scope; all vs. mentions lives in the config, stored
+  // only where it differs from the integration's default.
+  const setChannelLevels = (keys: string[], level: ChannelAlertLevel) => {
+    const listed = new Set(selectedChannels);
+    const shouldList = (mode === 'only') === (level !== 'none');
+    for (const key of keys) {
+      if (shouldList) listed.add(key);
+      else listed.delete(key);
+    }
+    if (isListMode) {
+      onChange({ ...scope, messages: buildMessages([...listed], selectedContacts) });
+    } else if (level === 'none') {
+      onChange({
+        ...scope,
+        messages: { channels: { except: [...listed] }, contacts: { except: [] } },
+      });
+    }
+    if (level !== 'none') {
+      const overrides = { ...mentionOverrides };
+      for (const key of keys) {
+        if ((level === 'mentions') === mentionsDefault) delete overrides[key];
+        else overrides[key] = level === 'mentions';
+      }
+      onAlertConfigChange?.({ ...alertConfig, channel_mentions_only: overrides });
+    }
+  };
+
   // Exclude repeaters (2), rooms (3), and sensors (4)
   const filteredContacts = contacts.filter((c) => c.type === 0 || c.type === 1);
 
@@ -2432,11 +2559,19 @@ function ScopeSelector({
         </div>
       )}
 
+      {alertConfig && channels.length > 0 && (
+        <ChannelAlertList
+          channels={channels}
+          getLevel={getChannelLevel}
+          onSetLevel={setChannelLevels}
+        />
+      )}
+
       {isListMode && (
         <>
           <p className="text-[0.8125rem] text-muted-foreground">{listHint}</p>
 
-          {channels.length > 0 && (
+          {!alertConfig && channels.length > 0 && (
             <PillsSearchList
               label="Channels"
               labelSuffix={checkboxLabel}
@@ -2619,6 +2754,7 @@ function MentionsOnlyCheckbox({
         <p className="text-[0.8125rem] text-muted-foreground">
           Send channel messages only when they contain <code>@[your radio name]</code>. None are
           sent while the radio name is unknown. DMs and RemoteTerm-sent messages are not affected.
+          This is the default; you can choose per channel below.
         </p>
       </div>
     </label>
@@ -2699,7 +2835,12 @@ function PushConfigEditor({
 
       <Separator />
 
-      <ScopeSelector scope={scope} onChange={onScopeChange} />
+      <ScopeSelector
+        scope={scope}
+        onChange={onScopeChange}
+        alertConfig={config}
+        onAlertConfigChange={onChange}
+      />
     </div>
   );
 }
@@ -2939,7 +3080,12 @@ function AppriseConfigEditor({
 
       <Separator />
 
-      <ScopeSelector scope={scope} onChange={onScopeChange} />
+      <ScopeSelector
+        scope={scope}
+        onChange={onScopeChange}
+        alertConfig={config}
+        onAlertConfigChange={onChange}
+      />
     </div>
   );
 }

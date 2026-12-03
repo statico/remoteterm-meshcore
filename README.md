@@ -38,7 +38,7 @@ Connect your radio over serial, TCP, or BLE. Then you can:
 - Use your radio from another computer on your network or VPN.
 - Search for hashtag channel names when you do not have their keys yet.
 - Send packets, messages, and repeater telemetry to MQTT, Home Assistant, LetsMesh, MeshRank, SQS, and Apprise.
-- Get alerts through Pushbullet, Pushover, or Apprise, for all channel messages or only those that mention you.
+- Get alerts through Pushbullet, Pushover, or Apprise, and choose all messages, mentions only, or none for each channel.
 - Use 1.14+ firmware with multibyte paths.
 - See the mesh as a map or as a node graph, read repeater statistics, and more.
 

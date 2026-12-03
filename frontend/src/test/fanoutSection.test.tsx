@@ -735,6 +735,78 @@ describe('SettingsFanoutSection', () => {
     );
   });
 
+  it('sets all, mentions or none per channel for Apprise', async () => {
+    const appriseConfig: FanoutConfig = {
+      id: 'ap-1',
+      type: 'apprise',
+      name: 'Apprise Feed',
+      enabled: true,
+      config: { urls: 'discord://abc' },
+      scope: { messages: 'all', raw_packets: 'none' },
+      sort_order: 0,
+      created_at: 1000,
+    };
+    mockedApi.getFanoutConfigs.mockResolvedValue([appriseConfig]);
+    mockedApi.updateFanoutConfig.mockResolvedValue(appriseConfig);
+    mockedApi.getChannels.mockResolvedValue(
+      ['Busy', 'Quiet', 'Bot'].map((name) => ({
+        key: name.toUpperCase(),
+        name,
+        is_hashtag: false,
+        on_radio: false,
+        last_read_at: null,
+        favorite: false,
+        muted: false,
+      }))
+    );
+
+    renderSection();
+    await waitFor(() => expect(screen.getByText('Apprise Feed')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+
+    const set = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(`Alerts for ${name}`), { target: { value } });
+    await screen.findByLabelText('Alerts for Busy');
+    set('Busy', 'mentions');
+    set('Bot', 'none');
+    set('Quiet', 'mentions');
+    set('Quiet', 'none');
+    set('Quiet', 'all');
+    expect(screen.getByLabelText('Alerts for Busy')).toHaveValue('mentions');
+    expect(screen.getByLabelText('Alerts for Bot')).toHaveValue('none');
+    expect(screen.getByLabelText('Alerts for Quiet')).toHaveValue('all');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+    await waitFor(() =>
+      expect(mockedApi.updateFanoutConfig).toHaveBeenCalledWith(
+        'ap-1',
+        expect.objectContaining({
+          config: expect.objectContaining({ channel_mentions_only: { BUSY: true } }),
+          scope: {
+            messages: { channels: { except: ['BOT'] }, contacts: { except: [] } },
+            raw_packets: 'none',
+          },
+        })
+      )
+    );
+
+    // In "only listed" mode, picking a level includes the channel.
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByLabelText('Alerts for Busy');
+    fireEvent.click(screen.getByLabelText('Only listed channels/contacts'));
+    expect(screen.getByLabelText('Alerts for Quiet')).toHaveValue('none');
+    set('Quiet', 'mentions');
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+    await waitFor(() =>
+      expect(mockedApi.updateFanoutConfig).toHaveBeenLastCalledWith(
+        'ap-1',
+        expect.objectContaining({
+          scope: { messages: { channels: ['QUIET'], contacts: [] }, raw_packets: 'none' },
+        })
+      )
+    );
+  });
+
   it('new draft names increment within the integration type', async () => {
     mockedApi.getFanoutConfigs.mockResolvedValue([
       webhookConfig,

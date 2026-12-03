@@ -1084,6 +1084,45 @@ class TestAppriseModule:
             await AppriseModule("test", config).on_message(msg)
         assert mock_send.called is sent
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("default", "overrides", "text", "sent"),
+        [
+            (False, {"AA": True}, "Al: hi", False),
+            (False, {"AA": True}, "Al: hi @[Me]", True),
+            (True, {"AA": False}, "Al: hi", True),
+            (False, {"BB": True}, "Al: hi", True),
+            (True, {"BB": False}, "Al: hi", False),
+        ],
+    )
+    async def test_channel_mentions_only_overrides_default(self, default, overrides, text, sent):
+        from unittest.mock import patch as _patch
+
+        from app.fanout.apprise_mod import AppriseModule
+
+        config = {
+            "urls": "json://localhost",
+            "mentions_only": default,
+            "channel_mentions_only": overrides,
+        }
+        with (
+            _patch("app.routers.messages.current_radio_name", return_value="Me"),
+            _patch("app.fanout.apprise_mod._send_sync", return_value=True) as mock_send,
+        ):
+            await AppriseModule("test", config).on_message(
+                {"type": "CHAN", "conversation_key": "AA", "text": text}
+            )
+        assert mock_send.called is sent
+
+    @pytest.mark.parametrize("overrides", [["AA"], {"AA": "mentions"}, None])
+    def test_channel_mentions_only_rejects_bad_shapes(self, overrides):
+        from fastapi import HTTPException
+
+        from app.routers.fanout import _validate_mention_filters
+
+        with pytest.raises(HTTPException):
+            _validate_mention_filters({"channel_mentions_only": overrides})
+
 
 class TestAppriseFormatBody:
     def test_dm_format(self):

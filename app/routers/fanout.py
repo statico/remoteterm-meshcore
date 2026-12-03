@@ -274,6 +274,16 @@ def _validate_bot_config(config: dict) -> None:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
+def _validate_mention_filters(config: dict) -> None:
+    """Normalize the mentions-only default and validate its per-channel overrides."""
+    config["mentions_only"] = bool(config.get("mentions_only", False))
+    overrides = config.get("channel_mentions_only", {})
+    if not isinstance(overrides, dict) or not all(isinstance(v, bool) for v in overrides.values()):
+        raise HTTPException(
+            status_code=400, detail="channel_mentions_only must map channel keys to booleans"
+        )
+
+
 def _validate_apprise_config(config: dict) -> None:
     """Validate apprise config blob."""
     urls = config.get("urls", "")
@@ -297,7 +307,7 @@ def _validate_apprise_config(config: dict) -> None:
 
     config["markdown_format"] = bool(config.get("markdown_format", True))
     config["include_outgoing"] = bool(config.get("include_outgoing", False))
-    config["mentions_only"] = bool(config.get("mentions_only", False))
+    _validate_mention_filters(config)
 
 
 def _validate_push_config(config: dict, credentials: dict[str, str]) -> None:
@@ -308,7 +318,7 @@ def _validate_push_config(config: dict, credentials: dict[str, str]) -> None:
             raise HTTPException(status_code=400, detail=f"{label} is required")
         config[field] = value.strip()
     config["include_outgoing"] = bool(config.get("include_outgoing", False))
-    config["mentions_only"] = bool(config.get("mentions_only", False))
+    _validate_mention_filters(config)
 
 
 def _validate_webhook_config(config: dict) -> None:

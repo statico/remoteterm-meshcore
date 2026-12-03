@@ -209,8 +209,11 @@ class AppriseModule(FanoutModule):
             return
 
         # DMs and opted-in outgoing messages are not filtered.
+        mentions_only = (self.config.get("channel_mentions_only") or {}).get(
+            data.get("conversation_key"), self.config.get("mentions_only", False)
+        )
         if (
-            self.config.get("mentions_only", False)
+            mentions_only
             and data.get("type") == "CHAN"
             and not data.get("outgoing")
             and not _mentions_radio(data.get("text") or "")

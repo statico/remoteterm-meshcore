@@ -1,5 +1,6 @@
 import { useState, lazy, Suspense } from 'react';
-import type { Contact, RadioConfig, MessagePath } from '../types';
+import type { Contact, RadioConfig, MessagePath, PacketReach } from '../types';
+import { api } from '../api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
 import {
@@ -34,6 +35,7 @@ interface PathModalProps {
   isResendable?: boolean;
   onResend?: (messageId: number, newTimestamp?: boolean) => void;
   onAnalyzePacket?: () => void;
+  reachEnabled?: boolean;
 }
 
 export function PathModal({
@@ -49,12 +51,23 @@ export function PathModal({
   isResendable,
   onResend,
   onAnalyzePacket,
+  reachEnabled,
 }: PathModalProps) {
   const { distanceUnit } = useDistanceUnit();
   const [mapModalIndex, setMapModalIndex] = useState<number | null>(null);
   const hasResendActions = isOutgoingChan && messageId !== undefined && onResend;
   const hasPaths = paths.length > 0;
   const showAnalyzePacket = hasPaths && packetId != null && onAnalyzePacket;
+  const [reach, setReach] = useState<PacketReach | 'loading' | { error: string } | null>(null);
+  const checkReach = () => {
+    if (packetId == null) return;
+    setReach('loading');
+    api
+      .getPacketReach(packetId)
+      .then(setReach, (err: unknown) =>
+        setReach({ error: err instanceof Error ? err.message : 'Reach check failed' })
+      );
+  };
 
   // Resolve all paths
   const resolvedPaths = hasPaths
@@ -100,6 +113,42 @@ export function PathModal({
               <Button type="button" variant="outline" className="w-full" onClick={onAnalyzePacket}>
                 Analyze Packet
               </Button>
+            ) : null}
+
+            {reachEnabled && packetId != null ? (
+              <div className="space-y-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  disabled={reach === 'loading'}
+                  onClick={checkReach}
+                >
+                  {reach === 'loading' ? 'Checking Reach…' : 'Check Reach'}
+                </Button>
+                {reach && reach !== 'loading' ? (
+                  <div className="text-sm text-muted-foreground" role="status">
+                    {'error' in reach ? (
+                      <span className="text-destructive">{reach.error}</span>
+                    ) : reach.observer_count === 0 ? (
+                      'No community observations found yet.'
+                    ) : (
+                      <>
+                        Heard by {reach.observer_count} observer
+                        {reach.observer_count === 1 ? '' : 's'}
+                        {reach.regions.length > 0 && <> in {reach.regions.join(', ')}</>}, up to{' '}
+                        {reach.max_hops} hop{reach.max_hops === 1 ? '' : 's'}.
+                      </>
+                    )}
+                    {'sources' in reach && (
+                      <div className="text-[0.6875rem]">
+                        Via {reach.sources.join(' and ')} at {formatTime(reach.checked_at)}
+                        {reach.warnings.length > 0 && <> ({reach.warnings.join('; ')})</>}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
             ) : null}
 
             {/* Raw path summary */}

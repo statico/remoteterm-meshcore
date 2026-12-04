@@ -10,12 +10,14 @@ from pydantic import BaseModel, Field
 from app.database import db
 from app.decoder import parse_packet, try_decrypt_packet_with_channel_key
 from app.models import (
+    PacketReach,
     RawPacketDecryptedInfo,
     RawPacketDetail,
     RawPacketHistoryItem,
     RawPacketHistoryPage,
 )
 from app.packet_processor import create_message_from_decrypted, run_historical_dm_decryption
+from app.path_utils import calculate_packet_hash
 from app.region_resolver import resolve_region
 from app.repository import (
     AppSettingsRepository,
@@ -24,6 +26,7 @@ from app.repository import (
     RawPacketRepository,
 )
 from app.services.messages import backfill_message_regions
+from app.services.reach import check_reach
 from app.websocket import broadcast_success
 
 logger = logging.getLogger(__name__)
@@ -257,6 +260,25 @@ async def get_raw_packet(packet_id: int) -> RawPacketDetail:
         transport_code=transport_code,
         region=region,
     )
+
+
+@router.get("/{packet_id}/reach", response_model=PacketReach)
+async def get_packet_reach(packet_id: int) -> PacketReach:
+    """Ask the enabled public packet collectors who else heard this packet."""
+    settings = await AppSettingsRepository.get()
+    if not settings.reach_analyzer and not settings.reach_corescope_url:
+        raise HTTPException(status_code=409, detail="Check Reach is turned off in Settings")
+    packet_row = await RawPacketRepository.get_by_id(packet_id)
+    if packet_row is None:
+        raise HTTPException(status_code=404, detail="Raw packet not found")
+    try:
+        return await check_reach(
+            calculate_packet_hash(packet_row[1]),
+            analyzer=settings.reach_analyzer,
+            corescope_url=settings.reach_corescope_url,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/decrypt/historical", response_model=DecryptResult)

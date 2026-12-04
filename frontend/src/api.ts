@@ -1,4 +1,5 @@
 import type {
+  PacketReach,
   AppSettings,
   AppSettingsUpdate,
   BulkCreateHashtagChannelsResult,
@@ -223,6 +224,7 @@ export const api = {
     }),
   deleteChannel: (key: string) =>
     fetchJson<{ status: string }>(`/channels/${key}`, { method: 'DELETE' }),
+  getPacketReach: (packetId: number) => fetchJson<PacketReach>(`/packets/${packetId}/reach`),
   getChannelDetail: (key: string) => fetchJson<ChannelDetail>(`/channels/${key}/detail`),
   markChannelRead: (key: string) =>
     fetchJson<{ status: string; key: string }>(`/channels/${key}/mark-read`, {

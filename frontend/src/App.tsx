@@ -712,6 +712,7 @@ export function App() {
               ? channelUnreadMarker.summarizeAfter
               : null
           }
+          reachEnabled={Boolean(appSettings?.reach_analyzer || appSettings?.reach_corescope_url)}
           onNavigateToUnread={handleNavigateToUnread}
           targetMessageId={targetMessageId}
           hasNewerMessages={hasNewerMessages}

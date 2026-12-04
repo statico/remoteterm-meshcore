@@ -57,6 +57,7 @@ interface ConversationPaneProps {
   unreadMarkerMessageId?: number | null;
   /** Read boundary to summarize unreads from, or null when no summary applies. */
   unreadSummaryAfter?: number | null;
+  reachEnabled?: boolean;
   onNavigateToUnread?: (messageId: number) => void;
   targetMessageId: number | null;
   hasNewerMessages: boolean;
@@ -146,6 +147,7 @@ export function ConversationPane({
   hasOlderMessages,
   unreadMarkerMessageId,
   unreadSummaryAfter = null,
+  reachEnabled = false,
   onNavigateToUnread,
   targetMessageId,
   hasNewerMessages,
@@ -385,6 +387,7 @@ export function ConversationPane({
           key={activeConversation.id}
           messages={messages}
           preSorted={preSorted}
+          reachEnabled={reachEnabled}
           contacts={contacts}
           channels={channels}
           loading={messagesLoading}

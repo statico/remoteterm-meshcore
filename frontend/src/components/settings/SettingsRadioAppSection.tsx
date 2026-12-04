@@ -65,6 +65,7 @@ export function SettingsRadioAppSection({
   const [intervalDraft, setIntervalDraft] = useState<number>(appSettings.telemetry_interval_hours);
   const [ollamaUrlDraft, setOllamaUrlDraft] = useState(appSettings.ollama_base_url);
   const [ollamaModelDraft, setOllamaModelDraft] = useState(appSettings.ollama_model);
+  const [corescopeDraft, setCorescopeDraft] = useState(appSettings.reach_corescope_url);
 
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -73,6 +74,7 @@ export function SettingsRadioAppSection({
     setIntervalDraft(appSettings.telemetry_interval_hours);
     setOllamaUrlDraft(appSettings.ollama_base_url);
     setOllamaModelDraft(appSettings.ollama_model);
+    setCorescopeDraft(appSettings.reach_corescope_url);
   }, [appSettings]);
 
   useEffect(() => {
@@ -483,6 +485,51 @@ export function SettingsRadioAppSection({
             shows it. Small models such as <code className="text-xs">phi3:mini</code> are enough for
             a few sentences. Summaries stay off until this is set.
           </p>
+        </div>
+      </div>
+
+      <Separator />
+
+      {/* ── Check Reach ── */}
+      <div className="space-y-3">
+        <h3 className="text-base font-semibold tracking-tight">Check Reach</h3>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Adds a Check Reach button to the message path view. It asks public packet collectors how
+          many internet-connected observers heard a message, in which regions, and over how many
+          hops. Only the packet hash is sent, and only when you press the button. Coverage depends
+          on observers near you.
+        </p>
+
+        <div className="flex items-start gap-3">
+          <Checkbox
+            id="reach-analyzer"
+            checked={appSettings.reach_analyzer}
+            onCheckedChange={(checked) => {
+              void persistAppSettings({ reach_analyzer: checked === true }, () => {});
+            }}
+            className="mt-0.5"
+          />
+          <Label htmlFor="reach-analyzer" className="font-normal">
+            Use MeshCore Analyzer (meshcore-analyzer.eu)
+          </Label>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="reach-corescope-url">CoreScope server URL</Label>
+          <Input
+            id="reach-corescope-url"
+            value={corescopeDraft}
+            spellCheck={false}
+            placeholder="Leave empty to skip CoreScope"
+            onChange={(e) => setCorescopeDraft(e.target.value)}
+            onBlur={() => {
+              const next = corescopeDraft.trim();
+              if (next === appSettings.reach_corescope_url) return;
+              void persistAppSettings({ reach_corescope_url: next }, () =>
+                setCorescopeDraft(appSettings.reach_corescope_url)
+              );
+            }}
+          />
         </div>
       </div>
 

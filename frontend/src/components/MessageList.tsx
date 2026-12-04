@@ -68,6 +68,8 @@ interface MessageListProps {
   preSorted?: boolean;
   /** Send an encoded MeshCore Open reaction payload for a message. */
   onSendReaction?: (payload: string) => Promise<void>;
+  /** Show Check Reach in the path view (a reach source is configured). */
+  reachEnabled?: boolean;
 }
 
 // Renders a MeshCore Open GIF payload, falling back to the raw text on load error.
@@ -956,6 +958,7 @@ export const MessageList = memo(function MessageList({
   onJumpToBottom,
   preSorted = false,
   onSendReaction,
+  reachEnabled = false,
 }: MessageListProps) {
   const { renderRichPayloads } = useRichPayloads();
   const listRef = useRef<HTMLDivElement>(null);
@@ -1510,6 +1513,7 @@ export const MessageList = memo(function MessageList({
           config={config ?? null}
           messageId={selectedPath.messageId}
           packetId={selectedPath.packetId}
+          reachEnabled={reachEnabled}
           isOutgoingChan={selectedPath.isOutgoingChan}
           isResendable={isSelectedMessageResendable}
           onResend={onResendChannelMessage}

@@ -404,6 +404,7 @@ Repository writes should prefer typed models such as `ContactUpsert` over ad hoc
 - `auto_resend_channel`
 - `telemetry_interval_hours`
 - `send_gap_seconds`
+- `reach_analyzer`, `reach_corescope_url` (opt-in Check Reach: `GET /api/packets/{id}/reach` sends only the packet hash to MeshCore Analyzer and/or a CoreScope instance; `app/services/reach.py`)
 
 Note: MQTT, community MQTT, and bot configs were migrated to the `fanout_configs` table (migrations 36-38).
 

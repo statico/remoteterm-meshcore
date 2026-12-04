@@ -405,6 +405,8 @@ export interface AppSettings {
   ollama_enabled: boolean;
   ollama_base_url: string;
   ollama_model: string;
+  reach_analyzer: boolean;
+  reach_corescope_url: string;
   send_gap_seconds: number;
 }
 
@@ -423,7 +425,19 @@ export interface AppSettingsUpdate {
   ollama_enabled?: boolean;
   ollama_base_url?: string;
   ollama_model?: string;
+  reach_analyzer?: boolean;
+  reach_corescope_url?: string;
   send_gap_seconds?: number;
+}
+
+export interface PacketReach {
+  packet_hash: string;
+  observer_count: number;
+  regions: string[];
+  max_hops: number;
+  sources: string[];
+  warnings: string[];
+  checked_at: number;
 }
 
 export interface ChannelUnreadSummary {

@@ -514,6 +514,18 @@ class RawPacketBroadcast(BaseModel):
     )
 
 
+class PacketReach(BaseModel):
+    """Who else heard a packet, according to public packet collectors."""
+
+    packet_hash: str
+    observer_count: int = Field(description="Distinct observers that heard the packet")
+    regions: list[str] = Field(description="IATA region codes of those observers")
+    max_hops: int = Field(description="Longest path, in hops, any observer heard it over")
+    sources: list[str] = Field(description="Sources that answered")
+    warnings: list[str] = Field(description="Sources that failed")
+    checked_at: int
+
+
 class RawPacketDetail(BaseModel):
     """Stored raw-packet detail returned by the packet API."""
 
@@ -1104,6 +1116,14 @@ class AppSettings(BaseModel):
     ollama_model: str = Field(
         default="",
         description="Ollama model used for unread channel summaries (e.g. phi3:mini)",
+    )
+    reach_analyzer: bool = Field(
+        default=False,
+        description="Allow Check Reach lookups against MeshCore Analyzer (sends the packet hash)",
+    )
+    reach_corescope_url: str = Field(
+        default="",
+        description="CoreScope instance for Check Reach lookups; empty disables it",
     )
     send_gap_seconds: float = Field(
         default=DEFAULT_SEND_GAP_SECONDS,

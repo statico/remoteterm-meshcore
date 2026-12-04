@@ -117,6 +117,8 @@ beforeEach(() => {
     ollama_enabled: false,
     ollama_base_url: 'http://localhost:11434',
     ollama_model: '',
+    reach_analyzer: false,
+    reach_corescope_url: '',
     send_gap_seconds: 4,
   });
   mockedApi.getRadioConfig.mockResolvedValue({
@@ -1304,6 +1306,8 @@ describe('SettingsFanoutSection', () => {
       ollama_enabled: false,
       ollama_base_url: 'http://localhost:11434',
       ollama_model: '',
+      reach_analyzer: false,
+      reach_corescope_url: '',
       send_gap_seconds: 4,
     });
 

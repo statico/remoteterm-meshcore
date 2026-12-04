@@ -1,3 +1,9 @@
+## [3.29.0] - 2026-12-04
+
+* Feature: Optional Check Reach in the message path view shows how many internet-connected observers heard a message, in which regions, and over how many hops, using MeshCore Analyzer and/or a CoreScope server. Off by default; only the packet hash is sent (#15)
+* Bugfix: Extra Direct ACK Transmission saves as soon as you tick it (#16)
+* Bugfix: Background decryption of old DMs no longer sorts every stored packet for each batch, so it finishes in seconds on large databases
+
 ## [3.28.0] - 2026-12-03
 
 * Feature: Apprise, Pushover and Pushbullet let you choose all messages, mentions only, or none for each channel (#13)

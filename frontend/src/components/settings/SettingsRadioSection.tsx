@@ -1163,7 +1163,14 @@ export function SettingsRadioSection({
           <Checkbox
             id="multi-acks-enabled"
             checked={multiAcksEnabled}
-            onCheckedChange={(checked) => setMultiAcksEnabled(checked === true)}
+            onCheckedChange={(checked) => {
+              const enabled = checked === true;
+              setMultiAcksEnabled(enabled);
+              onSave({ multi_acks_enabled: enabled }).catch((err) => {
+                setMultiAcksEnabled(!enabled);
+                setError(err instanceof Error ? err.message : 'Failed to save');
+              });
+            }}
             className="mt-0.5"
           />
           <div className="space-y-1">

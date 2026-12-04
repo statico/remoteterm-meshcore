@@ -439,15 +439,14 @@ describe('SettingsModal', () => {
     });
   });
 
-  it('saves multi-acks through radio config save', async () => {
+  it('saves multi-acks immediately when toggled', async () => {
     const { onSave } = renderModal();
     openRadioSection();
 
     fireEvent.click(screen.getByLabelText('Extra Direct ACK Transmission'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save Radio Config' }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ multi_acks_enabled: true }));
+      expect(onSave).toHaveBeenCalledWith({ multi_acks_enabled: true });
     });
   });
 

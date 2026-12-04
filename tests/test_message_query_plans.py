@@ -209,3 +209,19 @@ async def test_contact_pages_walk_the_name_sort_index(test_db):
     (plan,) = await plans_for(test_db, lambda: ContactRepository.get_all(limit=2, offset=1))
     assert "SCAN contacts USING INDEX idx_contacts_name_sort" in plan
     assert "TEMP B-TREE" not in plan
+
+
+@pytest.mark.asyncio
+async def test_undecrypted_packet_scan_seeks_an_index_range(test_db):
+    """Each batch must be an index range; a per-batch sort over every undecrypted
+    packet made historical-decrypt scans take minutes on a large database."""
+    from app.repository import RawPacketRepository
+
+    async def scan():
+        return [p async for p in RawPacketRepository.stream_all_undecrypted(batch_size=2)]
+
+    plans = await plans_for(test_db, scan)
+    assert plans
+    for plan in plans:
+        assert "USING INDEX idx_raw_packets_message_id_ts" in plan
+        assert "TEMP B-TREE" not in plan

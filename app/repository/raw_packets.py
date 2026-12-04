@@ -109,23 +109,29 @@ class RawPacketRepository:
         ``fetchall()`` before releasing, so no prepared statement is alive
         at a yield boundary.
 
-        ``last_id`` advances per row, not per yield, so external filters
+        The cursor is ``(timestamp, id)``, the order of the
+        ``(message_id, timestamp)`` index, so each batch is an index range.
+        Ordering by ``id`` alone made SQLite sort every undecrypted row per
+        batch: minutes of DB work per scan on a large database.
+
+        The cursor advances per row, not per yield, so external filters
         (see ``stream_undecrypted_text_messages``) that drop rows do not
         cause a re-scan of skipped IDs.
         """
-        last_id = -1
+        last = (-1, -1)
         while True:
             async with db.readonly() as conn:
                 async with conn.execute(
                     "SELECT id, data, timestamp FROM raw_packets "
-                    "WHERE message_id IS NULL AND id > ? ORDER BY id ASC LIMIT ?",
-                    (last_id, batch_size),
+                    "WHERE message_id IS NULL AND (timestamp, id) > (?, ?) "
+                    "ORDER BY timestamp, id LIMIT ?",
+                    (*last, batch_size),
                 ) as cursor:
                     rows = await cursor.fetchall()
             if not rows:
                 return
             for row in rows:
-                last_id = row["id"]
+                last = (row["timestamp"], row["id"])
                 yield (row["id"], bytes(row["data"]), row["timestamp"])
 
     @staticmethod

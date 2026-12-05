@@ -13,6 +13,7 @@ from app.services.ollama_summary import (
     OllamaConfigError,
     format_messages_for_prompt,
     normalize_ollama_base_url,
+    summarize_channel_messages,
 )
 
 
@@ -159,5 +160,82 @@ async def test_summarize_reports_an_unreachable_server_without_leaking_details(t
 
     assert result.summary is None
     assert result.message_count == 1
-    assert result.reason == "Could not reach the Ollama server"
+    assert result.reason == "Could not get a summary from the model server"
     assert "ollama.invalid" not in (result.reason or "")
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_provider_sends_bearer_key_to_chat_completions():
+    import httpx
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": " Hi. "}}]})
+
+    real_client = httpx.AsyncClient
+
+    def client_factory(**kwargs):
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    with patch("app.services.ollama_summary.httpx.AsyncClient", side_effect=client_factory):
+        result = await summarize_channel_messages(
+            base_url="https://api.openai.com/v1/",
+            model="gpt-x",
+            channel_name="#mesh",
+            messages=[_message("hello")],
+            provider="openai",
+            api_key="sk-test",
+        )
+    assert result == "Hi."
+    assert str(seen[0].url) == "https://api.openai.com/v1/chat/completions"
+    assert seen[0].headers["authorization"] == "Bearer sk-test"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_provider_uses_sdk_and_reports_refusals():
+    from types import SimpleNamespace
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.messages.create.return_value = SimpleNamespace(
+        stop_reason="end_turn", content=[SimpleNamespace(type="text", text="Summary.")]
+    )
+    with patch("app.services.ollama_summary.anthropic.AsyncAnthropic", return_value=client) as ctor:
+        result = await summarize_channel_messages(
+            base_url="https://api.anthropic.com",
+            model="claude-opus-5-5",
+            channel_name="#mesh",
+            messages=[_message("hello")],
+            provider="anthropic",
+            api_key="sk-ant",
+        )
+        assert result == "Summary."
+        assert ctor.call_args.kwargs["api_key"] == "sk-ant"
+        assert client.messages.create.await_args.kwargs["model"] == "claude-opus-5-5"
+
+        client.messages.create.return_value = SimpleNamespace(stop_reason="refusal", content=[])
+        with pytest.raises(RuntimeError):
+            await summarize_channel_messages(
+                base_url="https://api.anthropic.com",
+                model="claude-opus-5-5",
+                channel_name="#mesh",
+                messages=[_message("hello")],
+                provider="anthropic",
+            )
+
+
+@pytest.mark.asyncio
+async def test_api_key_is_write_only(test_db):
+    result = await update_settings(
+        AppSettingsUpdate(llm_provider="openai", llm_api_key=" sk-secret ")
+    )
+    dumped = result.model_dump()
+    assert "llm_api_key" not in dumped
+    assert dumped["llm_api_key_set"] is True
+    assert dumped["llm_provider"] == "openai"
+    assert (await AppSettingsRepository.get()).llm_api_key == "sk-secret"
+
+    cleared = await update_settings(AppSettingsUpdate(llm_api_key=""))
+    assert cleared.llm_api_key_set is False

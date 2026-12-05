@@ -18,6 +18,15 @@ import type {
   TelemetrySchedule,
 } from '../../types';
 
+const LLM_PROVIDERS: Record<
+  AppSettings['llm_provider'],
+  { label: string; url: string; model: string }
+> = {
+  ollama: { label: 'Ollama', url: 'http://localhost:11434', model: 'phi3:mini' },
+  openai: { label: 'OpenAI or compatible', url: 'https://api.openai.com/v1', model: 'gpt-5-mini' },
+  anthropic: { label: 'Anthropic', url: 'https://api.anthropic.com', model: 'claude-opus-5-5' },
+};
+
 export function SettingsRadioAppSection({
   appSettings,
   onSaveAppSettings,
@@ -66,6 +75,8 @@ export function SettingsRadioAppSection({
   const [ollamaUrlDraft, setOllamaUrlDraft] = useState(appSettings.ollama_base_url);
   const [ollamaModelDraft, setOllamaModelDraft] = useState(appSettings.ollama_model);
   const [corescopeDraft, setCorescopeDraft] = useState(appSettings.reach_corescope_url);
+  const [llmKeyDraft, setLlmKeyDraft] = useState('');
+  const llmProvider = LLM_PROVIDERS[appSettings.llm_provider] ?? LLM_PROVIDERS.ollama;
 
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -427,9 +438,10 @@ export function SettingsRadioAppSection({
         <h3 className="text-base font-semibold tracking-tight">Unread Channel Summaries</h3>
         <p className="text-[0.8125rem] text-muted-foreground">
           Opening a channel with unread messages can show a short catch-up summary, written by a
-          model on an Ollama server you run. The RemoteTerm server calls Ollama, so the address
-          below must be reachable from the server rather than from this browser. Off by default;
-          your channel messages are sent to that server when it is on.
+          model on an Ollama server you run, OpenAI or a compatible API, or Anthropic. The
+          RemoteTerm server makes the call, so the address below must be reachable from the server
+          rather than from this browser. Off by default; your channel messages are sent to that
+          provider when it is on.
         </p>
 
         <div className="flex items-start gap-3">
@@ -447,12 +459,34 @@ export function SettingsRadioAppSection({
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="ollama-base-url">Ollama server URL</Label>
+          <Label htmlFor="llm-provider">Provider</Label>
+          <select
+            id="llm-provider"
+            value={appSettings.llm_provider}
+            onChange={(e) => {
+              const next = e.target.value as AppSettings['llm_provider'];
+              void persistAppSettings(
+                { llm_provider: next, ollama_base_url: LLM_PROVIDERS[next].url },
+                () => {}
+              );
+            }}
+            className="h-9 w-full px-3 rounded-md border border-input bg-background text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+          >
+            {Object.entries(LLM_PROVIDERS).map(([value, p]) => (
+              <option key={value} value={value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="ollama-base-url">Server URL</Label>
           <Input
             id="ollama-base-url"
             value={ollamaUrlDraft}
             spellCheck={false}
-            placeholder="http://localhost:11434"
+            placeholder={llmProvider.url}
             onChange={(e) => setOllamaUrlDraft(e.target.value)}
             onBlur={() => {
               const next = ollamaUrlDraft.trim();
@@ -465,12 +499,41 @@ export function SettingsRadioAppSection({
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="ollama-model">Ollama model</Label>
+          <Label htmlFor="llm-api-key">API key</Label>
+          <div className="flex gap-2">
+            <Input
+              id="llm-api-key"
+              type="password"
+              autoComplete="off"
+              value={llmKeyDraft}
+              placeholder={appSettings.llm_api_key_set ? 'Key saved' : 'Not needed for Ollama'}
+              onChange={(e) => setLlmKeyDraft(e.target.value)}
+              onBlur={() => {
+                const next = llmKeyDraft.trim();
+                if (!next) return;
+                void persistAppSettings({ llm_api_key: next }, () => {});
+                setLlmKeyDraft('');
+              }}
+            />
+            {appSettings.llm_api_key_set && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void persistAppSettings({ llm_api_key: '' }, () => {})}
+              >
+                Clear key
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="ollama-model">Model</Label>
           <Input
             id="ollama-model"
             value={ollamaModelDraft}
             spellCheck={false}
-            placeholder="phi3:mini"
+            placeholder={llmProvider.model}
             onChange={(e) => setOllamaModelDraft(e.target.value)}
             onBlur={() => {
               const next = ollamaModelDraft.trim();
@@ -481,9 +544,9 @@ export function SettingsRadioAppSection({
             }}
           />
           <p className="text-[0.8125rem] text-muted-foreground">
-            A model you have already pulled, named as <code className="text-xs">ollama list</code>{' '}
-            shows it. Small models such as <code className="text-xs">phi3:mini</code> are enough for
-            a few sentences. Summaries stay off until this is set.
+            For Ollama, a model you have already pulled, named as{' '}
+            <code className="text-xs">ollama list</code> shows it. Small models are enough for a few
+            sentences. Summaries stay off until this is set.
           </p>
         </div>
       </div>

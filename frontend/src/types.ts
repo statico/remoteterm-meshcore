@@ -405,6 +405,8 @@ export interface AppSettings {
   ollama_enabled: boolean;
   ollama_base_url: string;
   ollama_model: string;
+  llm_provider: 'ollama' | 'openai' | 'anthropic';
+  llm_api_key_set: boolean;
   reach_analyzer: boolean;
   reach_corescope_url: string;
   send_gap_seconds: number;
@@ -425,6 +427,8 @@ export interface AppSettingsUpdate {
   ollama_enabled?: boolean;
   ollama_base_url?: string;
   ollama_model?: string;
+  llm_provider?: 'ollama' | 'openai' | 'anthropic';
+  llm_api_key?: string;
   reach_analyzer?: boolean;
   reach_corescope_url?: string;
   send_gap_seconds?: number;

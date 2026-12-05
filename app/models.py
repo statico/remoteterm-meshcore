@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from app.path_utils import normalize_contact_route, normalize_route_override
 
@@ -1117,6 +1117,21 @@ class AppSettings(BaseModel):
         default="",
         description="Ollama model used for unread channel summaries (e.g. phi3:mini)",
     )
+    llm_provider: str = Field(
+        default="ollama",
+        description="Unread-summary provider: ollama, openai (OpenAI-compatible) or anthropic",
+    )
+    llm_api_key: str = Field(
+        default="",
+        exclude=True,
+        description="API key for the summary provider. Write-only: never returned by the API",
+    )
+
+    @computed_field(description="True when a summary-provider API key is stored")
+    @property
+    def llm_api_key_set(self) -> bool:
+        return bool(self.llm_api_key)
+
     reach_analyzer: bool = Field(
         default=False,
         description="Allow Check Reach lookups against MeshCore Analyzer (sends the packet hash)",

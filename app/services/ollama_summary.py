@@ -1,10 +1,11 @@
-"""Ollama-backed summaries of unread channel messages."""
+"""LLM summaries of unread channel messages (Ollama, OpenAI-compatible or Anthropic)."""
 
 from __future__ import annotations
 
 import logging
 from urllib.parse import urlparse
 
+import anthropic
 import httpx
 
 from app.models import Message
@@ -64,35 +65,56 @@ async def summarize_channel_messages(
     model: str,
     channel_name: str,
     messages: list[Message],
+    provider: str = "ollama",
+    api_key: str = "",
 ) -> str:
-    """Ask Ollama to summarize channel messages. Raises on transport/API failure."""
+    """Ask the configured provider to summarize channel messages. Raises on failure."""
     transcript = format_messages_for_prompt(messages)
     if not transcript:
         raise ValueError("No message text to summarize")
 
-    url = f"{normalize_ollama_base_url(base_url)}/api/chat"
-    payload = {
-        "model": model,
-        "stream": False,
-        "messages": [
+    base = normalize_ollama_base_url(base_url)
+    prompt = (
+        f"Summarize these {len(messages)} unread message(s) "
+        f"from channel {channel_name}:\n\n{transcript}"
+    )
+
+    if provider == "anthropic":
+        async with anthropic.AsyncAnthropic(
+            api_key=api_key or None, base_url=base, timeout=OLLAMA_TIMEOUT_SECONDS
+        ) as client:
+            response = await client.messages.create(
+                model=model,
+                max_tokens=16000,
+                system=_SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": prompt}],
+            )
+        if response.stop_reason == "refusal":
+            raise RuntimeError("Anthropic declined to summarize")
+        content = "".join(b.text for b in response.content if b.type == "text")
+    else:
+        chat = [
             {"role": "system", "content": _SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": (
-                    f"Summarize these {len(messages)} unread message(s) "
-                    f"from channel {channel_name}:\n\n{transcript}"
-                ),
-            },
-        ],
-    }
+            {"role": "user", "content": prompt},
+        ]
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_SECONDS, headers=headers) as client:
+            if provider == "openai":
+                response = await client.post(
+                    f"{base}/chat/completions", json={"model": model, "messages": chat}
+                )
+            else:
+                response = await client.post(
+                    f"{base}/api/chat", json={"model": model, "stream": False, "messages": chat}
+                )
+            response.raise_for_status()
+            data = response.json()
+        try:
+            message = data["choices"][0]["message"] if provider == "openai" else data["message"]
+            content = message["content"]
+        except (KeyError, IndexError, TypeError):
+            content = None
 
-    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_SECONDS) as client:
-        response = await client.post(url, json=payload)
-        response.raise_for_status()
-        data = response.json()
-
-    message = data.get("message") if isinstance(data, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, str) or not content.strip():
-        raise RuntimeError("Ollama returned an empty summary")
+        raise RuntimeError("The model returned an empty summary")
     return content.strip()

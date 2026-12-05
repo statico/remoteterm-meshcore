@@ -84,6 +84,8 @@ const baseSettings: AppSettings = {
   ollama_enabled: false,
   ollama_base_url: 'http://localhost:11434',
   ollama_model: '',
+  llm_provider: 'ollama',
+  llm_api_key_set: false,
   reach_analyzer: false,
   reach_corescope_url: '',
   send_gap_seconds: 4,

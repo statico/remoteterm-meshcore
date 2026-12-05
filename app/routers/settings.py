@@ -109,6 +109,12 @@ class AppSettingsUpdate(BaseModel):
     ollama_model: str | None = Field(
         default=None, description="Ollama model for unread summaries (e.g. phi3:mini)"
     )
+    llm_provider: Literal["ollama", "openai", "anthropic"] | None = Field(
+        default=None, description="Unread-summary provider"
+    )
+    llm_api_key: str | None = Field(
+        default=None, description="API key for the summary provider; empty clears it"
+    )
     reach_analyzer: bool | None = Field(
         default=None, description="Allow Check Reach lookups against MeshCore Analyzer"
     )
@@ -318,6 +324,12 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
     if update.ollama_model is not None:
         kwargs["ollama_model"] = update.ollama_model.strip()
         logger.info("Updating ollama_model to %r", kwargs["ollama_model"])
+
+    if update.llm_provider is not None:
+        kwargs["llm_provider"] = update.llm_provider
+
+    if update.llm_api_key is not None:
+        kwargs["llm_api_key"] = update.llm_api_key.strip()
 
     if update.reach_analyzer is not None:
         kwargs["reach_analyzer"] = update.reach_analyzer

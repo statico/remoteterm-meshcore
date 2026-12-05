@@ -361,7 +361,7 @@ async def mark_channel_read(key: str) -> dict:
 async def summarize_channel_unread(
     key: str, after: int | None = None
 ) -> ChannelUnreadSummaryResponse:
-    """Summarize a channel's unread messages using the configured Ollama server.
+    """Summarize a channel's unread messages using the configured model provider.
 
     `after` is the channel's `last_read_at` from before the client marked the
     channel read; opening a channel does both, so relying on the stored value
@@ -394,14 +394,16 @@ async def summarize_channel_unread(
             model=model,
             channel_name=channel.name or key[:12],
             messages=messages,
+            provider=settings.llm_provider,
+            api_key=settings.llm_api_key,
         )
     except Exception as exc:
         # The detail can carry the configured URL and upstream error text, so it
         # is logged rather than returned.
-        logger.warning("Ollama unread summary failed for channel %s: %s", key[:12], exc)
+        logger.warning("Unread summary failed for channel %s: %s", key[:12], exc)
         return ChannelUnreadSummaryResponse(
             message_count=len(messages),
-            reason="Could not reach the Ollama server",
+            reason="Could not get a summary from the model server",
         )
 
     return ChannelUnreadSummaryResponse(summary=summary, message_count=len(messages))

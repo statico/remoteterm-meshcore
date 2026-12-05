@@ -1,3 +1,8 @@
+## [3.30.0] - 2026-12-05
+
+* Unread channel summaries can now use OpenAI, any OpenAI-compatible API (OpenRouter, LM Studio, vLLM, llama.cpp server, and others), or Anthropic, in addition to Ollama (#17). Pick a provider, a server URL, a model and an API key in Settings. The API key is write-only: the settings API never returns it.
+* If you already use Ollama, nothing changes.
+
 ## [3.29.0] - 2026-12-04
 
 * Feature: Optional Check Reach in the message path view shows how many internet-connected observers heard a message, in which regions, and over how many hops, using MeshCore Analyzer and/or a CoreScope server. Off by default; only the packet hash is sent (#15)

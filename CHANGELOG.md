@@ -1,3 +1,16 @@
+## [3.31.0] - 2026-12-19
+
+* Feature: Optional Room Server Keep-Alive restarts a room that stopped sending you new posts. Off by default because it adds mesh traffic (#22)
+* Feature: The packet feed remembers when you hide its stats (#28)
+* Feature: The repeater dashboard stays open after a page reload instead of asking you to log in again (#29)
+* Bugfix: Room messages stay in order when the room server's clock is fast (#30)
+* Bugfix: Opening a channel shows one unread summary and sends one AI request, instead of several (#31)
+* Bugfix: A browser that falls too far behind is disconnected so it reconnects, instead of silently no longer updating (#18)
+* Bugfix: Apprise retries only the URLs that failed, so working ones no longer get duplicate notifications. An invalid URL now shows as an error (#20)
+* Bugfix: Basic auth works with non-ASCII usernames and passwords (#21)
+* Bugfix: Brief MQTT reconnects no longer show error and "connected" notifications (#23)
+* Misc: Development-mode WebSocket fix, and corrected API descriptions for channel auto-resend (#24, #27)
+
 ## [3.30.0] - 2026-12-05
 
 * Unread channel summaries can now use OpenAI, any OpenAI-compatible API (OpenRouter, LM Studio, vLLM, llama.cpp server, and others), or Anthropic, in addition to Ollama (#17). Pick a provider, a server URL, a model and an API key in Settings. The API key is write-only: the settings API never returns it.

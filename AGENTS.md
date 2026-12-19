@@ -2,7 +2,7 @@
 
 ## Important Rules
 
-**NEVER make git commits.** A human must make all commits. You may stage files and prepare commit messages, but do not run `git commit`.
+**Only commit when the user asks you to.** Otherwise stage files and prepare commit messages, but do not run `git commit`. When asked, commit as `git commit --author='Claude Code <noreply@anthropic.com>'`: the user stays the committer and signs it (never pass `--no-gpg-sign`). Pushing, releasing, and replying on GitHub each need the user's OK too.
 
 If instructed to "run all tests" or "get ready for a commit" or other summative, work ending directives, run:
 

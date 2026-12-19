@@ -11,6 +11,8 @@
 * Bugfix: Brief MQTT reconnects no longer show error and "connected" notifications (#23)
 * Misc: Development-mode WebSocket fix, and corrected API descriptions for channel auto-resend (#24, #27)
 
+Thanks to @jk0 for reporting #18, #20, #21, #22, #23, #24, #27, #28, #29 and #30, and to @bernikr for reporting #31, tracking down its cause and offering a fix.
+
 ## [3.30.0] - 2026-12-05
 
 * Unread channel summaries can now use OpenAI, any OpenAI-compatible API (OpenRouter, LM Studio, vLLM, llama.cpp server, and others), or Anthropic, in addition to Ollama (#17). Pick a provider, a server URL, a model and an API key in Settings. The API key is write-only: the settings API never returns it.

@@ -25,6 +25,9 @@ from app.fanout.base import _broadcast_fanout_health
 logger = logging.getLogger(__name__)
 
 _BACKOFF_MIN = 5
+# Once connected, only toast an outage that outlasts this; shorter drops heal
+# on their own. A first connect that fails (e.g. bad credentials) toasts at once.
+_ERROR_TOAST_GRACE_SECONDS = 60
 
 
 def _format_error_detail(exc: Exception) -> str:
@@ -75,11 +78,11 @@ class BaseMqttPublisher(ABC):
         self.integration_name: str = ""
         self._last_error: str | None = None
         self._error_notified: bool = False
-        # Set when the loop tears down a healthy connection for a planned,
-        # self-healing reconnect (e.g. community-MQTT JWT renewal). The next
-        # successful connect then skips the "connected" success toast so these
-        # expected reconnects don't spam notifications. See issue #305.
-        self._suppress_next_connect_toast: bool = False
+        self._failing_since: float | None = None
+        # Toast "connected" only after start() or after an error toast, so
+        # self-healing reconnects (JWT renewal, dropped broker connection) are
+        # silent and every error toast is followed by a recovery toast.
+        self._announce_next_connect: bool = True
 
     def set_integration_name(self, name: str) -> None:
         """Attach the configured fanout-module name for operator-facing logs."""
@@ -102,6 +105,7 @@ class BaseMqttPublisher(ABC):
         """Start the background connection loop."""
         self._settings = settings
         self._last_error = None
+        self._announce_next_connect = True
         self._settings_version += 1
         self._version_event.set()
         if self._task is None or self._task.done():
@@ -120,7 +124,7 @@ class BaseMqttPublisher(ABC):
         self.connected = False
         self._last_error = None
         self._error_notified = False
-        self._suppress_next_connect_toast = False
+        self._failing_since = None
 
     async def publish(self, topic: str, payload: dict[str, Any], *, retain: bool = False) -> None:
         """Publish a JSON payload. Drops silently if not connected."""
@@ -230,13 +234,11 @@ class BaseMqttPublisher(ABC):
                     self.connected = True
                     self._last_error = None
                     self._error_notified = False
+                    self._failing_since = None
                     backoff = _BACKOFF_MIN
 
-                    if self._suppress_next_connect_toast:
-                        # Planned/self-healing reconnect — health still updates,
-                        # but skip the redundant "connected" toast.
-                        self._suppress_next_connect_toast = False
-                    else:
+                    if self._announce_next_connect:
+                        self._announce_next_connect = False
                         title, detail = self._on_connected(settings)
                         broadcast_success(title, detail)
                     await self._on_connected_async(settings)
@@ -253,10 +255,6 @@ class BaseMqttPublisher(ABC):
                             elapsed = time.monotonic() - connect_time
                             await self._on_periodic_wake(elapsed)
                             if self._should_break_wait(elapsed):
-                                # Expected, self-healing reconnect surfaced by the
-                                # periodic wake (e.g. community-MQTT JWT renewal),
-                                # so don't toast "connected" when it comes back.
-                                self._suppress_next_connect_toast = True
                                 break
                             continue
 
@@ -303,11 +301,18 @@ class BaseMqttPublisher(ABC):
                     )
                     return
 
-                if not self._error_notified:
+                now = time.monotonic()
+                if self._failing_since is None:
+                    self._failing_since = now
+                if not self._error_notified and (
+                    self._announce_next_connect
+                    or now - self._failing_since >= _ERROR_TOAST_GRACE_SECONDS
+                ):
                     title, detail = self._on_error()
                     broadcast_error(title, detail)
-                    _broadcast_health()
                     self._error_notified = True
+                    self._announce_next_connect = True
+                _broadcast_health()
                 logger.warning(
                     "%s connection error. This is usually transient network noise; "
                     "if it self-resolves, it is generally not a concern: %s "

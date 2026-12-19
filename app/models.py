@@ -1100,8 +1100,9 @@ class AppSettings(BaseModel):
     auto_resend_channel: bool = Field(
         default=False,
         description=(
-            "When enabled, outgoing channel messages that receive no echo within 2 seconds "
-            "are automatically byte-perfect resent once (within the 30-second dedup window)"
+            "When enabled, outgoing channel messages that receive no echo within 6 seconds "
+            "are automatically byte-perfect resent once, after waiting for quiet air "
+            "(within the 30-second dedup window)"
         ),
     )
 

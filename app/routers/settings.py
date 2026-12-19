@@ -82,7 +82,10 @@ class AppSettingsUpdate(BaseModel):
     )
     auto_resend_channel: bool | None = Field(
         default=None,
-        description="Auto-resend channel messages once if no echo heard within 2 seconds",
+        description=(
+            "Auto-resend channel messages once if no echo heard within 6 seconds, "
+            "after waiting for quiet air (within the 30-second dedup window)"
+        ),
     )
     telemetry_interval_hours: int | None = Field(
         default=None,

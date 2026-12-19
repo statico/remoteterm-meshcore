@@ -53,6 +53,37 @@ describe('useRepeaterDashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetRepeaterDashboardCacheForTests();
+    localStorage.clear();
+  });
+
+  it('remembers only a confirmed login across a page reload', async () => {
+    // A reload drops the in-memory cache but keeps localStorage.
+    const reload = () => {
+      resetRepeaterDashboardCacheForTests();
+      return renderHook(() => useRepeaterDashboard(repeaterConversation)).result;
+    };
+    const login = async (authenticated: boolean) => {
+      mockApi.repeaterLogin.mockResolvedValueOnce({ status: 'ok', authenticated, message: null });
+      const result = reload();
+      await act(() => result.current.login('secret'));
+      return result;
+    };
+
+    await login(true);
+    expect(reload().current.loggedIn).toBe(true);
+
+    await login(false);
+    expect(reload().current.loggedIn).toBe(false);
+
+    await login(true);
+    mockApi.repeaterLogin.mockRejectedValueOnce(new Error('Network error'));
+    const failed = reload();
+    await act(() => failed.current.login('secret'));
+    expect(reload().current.loggedIn).toBe(false);
+
+    const result = await login(true);
+    act(() => result.current.resetLogin());
+    expect(reload().current.loggedIn).toBe(false);
   });
 
   it('starts with logged out state', () => {

@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { ApiError, api } from '../api';
+import { getBoolPreference, setBoolPreference } from '../utils/boolPreference';
 import { toast } from '../components/ui/sonner';
 import type {
   Conversation,
@@ -83,6 +84,10 @@ function createInitialPaneData(): PaneData {
     regions: null,
   };
 }
+
+// Remembers a confirmed login so a page reload reopens the dashboard instead of
+// the login form. Nothing is sent: the repeater keeps the session on its side.
+const loggedInKey = (publicKey: string) => `remoteterm-repeater-logged-in:${publicKey}`;
 
 const repeaterDashboardCache = new Map<string, RepeaterDashboardCacheEntry>();
 
@@ -217,7 +222,11 @@ export function useRepeaterDashboard(
     activeConversation && activeConversation.type === 'contact' ? activeConversation.id : null;
   const cachedState = getCachedState(conversationId);
 
-  const [loggedIn, setLoggedIn] = useState(cachedState?.loggedIn ?? false);
+  const [loggedIn, setLoggedIn] = useState(
+    () =>
+      cachedState?.loggedIn ??
+      (conversationId !== null && getBoolPreference(loggedInKey(conversationId)))
+  );
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(cachedState?.loginError ?? null);
   const [lastLoginAttempt, setLastLoginAttempt] = useState<ServerLoginAttemptState | null>(
@@ -302,6 +311,7 @@ export function useRepeaterDashboard(
       setLoginError(null);
       try {
         const result = await api.repeaterLogin(publicKey, password);
+        setBoolPreference(loggedInKey(publicKey), result.authenticated);
         if (activeIdRef.current !== conversationId) return;
         setLastLoginAttempt(buildServerLoginAttemptFromResponse(method, result, 'repeater'));
         setLoggedIn(true);
@@ -311,6 +321,7 @@ export function useRepeaterDashboard(
           toast.error(getLoginToastTitle(result.status), { description: msg });
         }
       } catch (err) {
+        setBoolPreference(loggedInKey(publicKey), false);
         if (activeIdRef.current !== conversationId) return;
         const msg = err instanceof Error ? err.message : 'Login failed';
         setLastLoginAttempt(buildServerLoginAttemptFromError(method, msg, 'repeater'));
@@ -334,10 +345,12 @@ export function useRepeaterDashboard(
 
   // Return to the login form (e.g. after a mistyped password).
   const resetLogin = useCallback(() => {
+    const publicKey = getPublicKey();
+    if (publicKey) setBoolPreference(loggedInKey(publicKey), false);
     setLoggedIn(false);
     setLoginError(null);
     setLastLoginAttempt(null);
-  }, []);
+  }, [getPublicKey]);
 
   const refreshPane = useCallback(
     async (pane: PaneName) => {

@@ -26,8 +26,11 @@ import {
   usePacketHistory,
   type PacketHistory,
 } from '../hooks/usePacketHistory';
+import { getBoolPreference, setBoolPreference } from '../utils/boolPreference';
 import { getContactDisplayName } from '../utils/pubkey';
 import { cn } from '@/lib/utils';
+
+const STATS_HIDDEN_KEY = 'remoteterm-packet-feed-stats-hidden';
 
 const RankedBarChart = lazy(() =>
   import('./RawPacketFeedCharts').then((m) => ({ default: m.RankedBarChart }))
@@ -548,10 +551,12 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
   const history = usePacketHistory();
   const historyState = history.state;
   const packets = historyState ? historyState.packets : livePackets;
-  const [statsOpen, setStatsOpen] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(min-width: 768px)').matches
-      : false
+  const [statsOpen, setStatsOpen] = useState(
+    () =>
+      !getBoolPreference(STATS_HIDDEN_KEY) &&
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(min-width: 768px)').matches
   );
   const [selectedWindow, setSelectedWindow] = useState<RawPacketStatsWindow>('10m');
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -707,6 +712,7 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
               onClick={() => {
                 closeInspector();
                 setStatsOpen(!statsVisible);
+                setBoolPreference(STATS_HIDDEN_KEY, statsVisible);
               }}
               aria-expanded={statsVisible}
             >

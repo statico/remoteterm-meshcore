@@ -118,10 +118,26 @@ function renderView({
 describe('RawPacketFeedView', () => {
   beforeEach(() => {
     resetRawPacketStore();
+    localStorage.clear();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('remembers hidden stats across visits until they are shown again', () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+
+    const first = renderView();
+    fireEvent.click(screen.getByRole('button', { name: /hide stats/i }));
+    first.unmount();
+
+    const second = renderView();
+    fireEvent.click(screen.getByRole('button', { name: /show stats/i }));
+    second.unmount();
+
+    renderView();
+    expect(screen.getByRole('button', { name: /hide stats/i })).toBeInTheDocument();
   });
 
   it('opens a stats drawer with window controls and grouped summaries', () => {

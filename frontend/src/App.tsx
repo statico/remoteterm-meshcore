@@ -27,6 +27,7 @@ import { SecurityWarningModal } from './components/SecurityWarningModal';
 import type { SettingsSection } from './components/settings/settingsConstants';
 import type { MessageInputHandle } from './components/MessageInput';
 import { usePush } from './contexts/PushSubscriptionContext';
+import { sortRoomMessages } from './utils/roomMessageOrder';
 import { messageContainsMention } from './utils/messageParser';
 import { getStateKey } from './utils/conversationState';
 import type {
@@ -352,20 +353,13 @@ export function App() {
     return () => cancelAnimationFrame(raf);
   }, [activeConversation?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Room servers replay stored history as a burst of DMs, all arriving with similar received_at
-  // but spanning a wide range of sender_timestamps. Sort by sender_timestamp for room contacts
-  // so the display reflects the original send order rather than our radio's receipt order.
   const activeContactIsRoom =
     activeConversation?.type === 'contact' &&
     contacts.find((c) => c.public_key === activeConversation.id)?.type === CONTACT_TYPE_ROOM;
-  const sortedMessages = useMemo(() => {
-    if (!activeContactIsRoom || messages.length === 0) return messages;
-    return [...messages].sort((a, b) => {
-      const aTs = a.sender_timestamp ?? a.received_at;
-      const bTs = b.sender_timestamp ?? b.received_at;
-      return aTs !== bTs ? aTs - bTs : a.id - b.id;
-    });
-  }, [activeContactIsRoom, messages]);
+  const sortedMessages = useMemo(
+    () => (activeContactIsRoom ? sortRoomMessages(messages) : messages),
+    [activeContactIsRoom, messages]
+  );
 
   const {
     unreadCounts,

@@ -22,8 +22,9 @@ class BasicAuthMiddleware:
 
     def __init__(self, app, *, username: str, password: str, realm: str = _AUTH_REALM) -> None:
         self.app = app
-        self.username = username
-        self.password = password
+        # compare_digest raises TypeError on non-ASCII str, so compare UTF-8 bytes.
+        self.username = username.encode("utf-8")
+        self.password = password.encode("utf-8")
         self.realm = realm
         self._challenge_value = f'Basic realm="{realm}", charset="UTF-8"'.encode("latin-1")
 
@@ -48,9 +49,10 @@ class BasicAuthMiddleware:
         if not sep:
             return False
 
-        return secrets.compare_digest(username, self.username) and secrets.compare_digest(
-            password, self.password
-        )
+        # Evaluate both so timing doesn't reveal whether the username matched.
+        username_ok = secrets.compare_digest(username.encode("utf-8"), self.username)
+        password_ok = secrets.compare_digest(password.encode("utf-8"), self.password)
+        return username_ok and password_ok
 
     async def _send_unauthorized(self, send, event_prefix: str) -> None:
         """Send a 401; event_prefix is "http" or "websocket.http" (WS denial response)."""

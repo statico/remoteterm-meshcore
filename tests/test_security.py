@@ -64,6 +64,24 @@ def test_http_request_is_allowed_with_valid_basic_auth_credentials():
     assert response.json() == {"ok": True}
 
 
+def test_non_ascii_wrong_password_is_denied_not_an_error():
+    app = _build_app(username="mesh", password="secret")
+
+    with TestClient(app) as client:
+        response = client.get("/protected", headers=_auth_header("mesh", "sécret"))
+
+    assert response.status_code == 401
+
+
+def test_non_ascii_configured_credentials_are_accepted():
+    app = _build_app(username="mésh", password="sécret")
+
+    with TestClient(app) as client:
+        response = client.get("/protected", headers=_auth_header("mésh", "sécret"))
+
+    assert response.status_code == 200
+
+
 def test_http_request_accepts_case_insensitive_basic_auth_scheme():
     app = _build_app(username="mesh", password="secret")
     header = _auth_header("mesh", "secret")

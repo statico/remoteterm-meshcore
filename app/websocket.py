@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 # Timeout for individual WebSocket send operations (seconds)
 # Prevents a slow client from blocking broadcasts to other clients
 SEND_TIMEOUT_SECONDS = 5.0
+# close() waits for the same stalled write buffer, so it needs its own bound.
+CLOSE_TIMEOUT_SECONDS = 1.0
 
 
 class WebSocketManager:
@@ -41,7 +43,7 @@ class WebSocketManager:
         1. Copy connection list while holding lock
         2. Release lock before sending
         3. Send to all clients concurrently with timeout
-        4. Re-acquire lock to clean up disconnected clients
+        4. Re-acquire lock to drop failed clients, then close them so they reconnect
         """
         message = dump_ws_event(event_type, data)
 
@@ -76,6 +78,19 @@ class WebSocketManager:
                     if conn in self.active_connections:
                         self.active_connections.remove(conn)
             logger.debug("Removed %d disconnected WebSocket clients", len(disconnected))
+            await asyncio.gather(*[self._close_failed(conn) for conn in disconnected])
+
+    async def _close_failed(self, connection: WebSocket) -> None:
+        """Close a client we stopped broadcasting to, so it reconnects and refetches.
+
+        If the client is still stalled this times out, but Starlette has already
+        marked the socket closed: its next ping then errors out of the endpoint
+        loop, which drops the connection.
+        """
+        try:
+            await asyncio.wait_for(connection.close(code=1011), timeout=CLOSE_TIMEOUT_SECONDS)
+        except Exception as e:
+            logger.debug("Failed to close WebSocket client: %r", e)
 
     async def send_personal(self, websocket: WebSocket, event_type: str, data: Any) -> None:
         """Send an event to a specific client."""

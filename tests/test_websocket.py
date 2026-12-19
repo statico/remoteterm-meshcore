@@ -70,6 +70,31 @@ class TestWebSocketBroadcast:
         assert len(ws_manager.active_connections) == 1
         assert good_ws in ws_manager.active_connections
         assert bad_ws not in ws_manager.active_connections
+        # ...and closed, so it reconnects instead of idling on a dead feed
+        bad_ws.close.assert_awaited_once_with(code=1011)
+        good_ws.close.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_broadcast_survives_close_failures(self, ws_manager: WebSocketManager):
+        """A failed client whose close() raises or hangs must not break broadcasts."""
+        raising_ws = AsyncMock()
+        raising_ws.send_text.side_effect = Exception("gone")
+        raising_ws.close.side_effect = RuntimeError("already closed")
+        hanging_ws = AsyncMock()
+        hanging_ws.send_text.side_effect = Exception("stalled")
+
+        async def hang(code):
+            await asyncio.Event().wait()
+
+        hanging_ws.close.side_effect = hang
+
+        await ws_manager.connect(raising_ws)
+        await ws_manager.connect(hanging_ws)
+
+        with patch("app.websocket.CLOSE_TIMEOUT_SECONDS", 0.01):
+            await asyncio.wait_for(ws_manager.broadcast("test", {}), timeout=2)
+
+        assert ws_manager.active_connections == []
 
     @pytest.mark.asyncio
     async def test_broadcast_handles_timeout(self, ws_manager: WebSocketManager):

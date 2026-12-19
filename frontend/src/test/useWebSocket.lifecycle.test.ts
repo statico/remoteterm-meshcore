@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,5 +60,31 @@ describe('useWebSocket lifecycle', () => {
 
     // Unmount-triggered socket close should not start a new connection.
     expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  it('ignores a late close from a socket replaced by a remount', () => {
+    // Browsers deliver onclose on a later turn, after StrictMode has remounted.
+    const close = vi.spyOn(MockWebSocket.prototype, 'close').mockImplementation(function (
+      this: MockWebSocket
+    ) {
+      this.readyState = MockWebSocket.CLOSED;
+      setTimeout(() => this.onclose?.(), 0);
+    });
+    const send = vi.spyOn(MockWebSocket.prototype, 'send');
+
+    const { unmount } = renderHook(() => useWebSocket({}), { wrapper: StrictMode });
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+
+    // One replaced socket, one live one that is still tracked: pinged, then closed.
+    expect(MockWebSocket.instances).toHaveLength(2);
+    const live = MockWebSocket.instances[1];
+    expect(send.mock.contexts).toEqual([live]);
+    unmount();
+    expect(live.readyState).toBe(MockWebSocket.CLOSED);
+
+    close.mockRestore();
+    send.mockRestore();
   });
 });

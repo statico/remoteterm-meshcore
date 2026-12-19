@@ -1150,6 +1150,13 @@ class AppSettings(BaseModel):
             "(0 = no wait)"
         ),
     )
+    room_keepalive_minutes: int = Field(
+        default=0,
+        description=(
+            "How often the UI sends a status request to the room server that is open "
+            "on screen, so a room that stopped pushing posts resumes (0 = never)"
+        ),
+    )
 
 
 class ChannelUnreadSummaryResponse(BaseModel):

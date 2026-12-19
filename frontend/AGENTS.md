@@ -399,6 +399,7 @@ Distance/validation helpers used by path + map UI.
 - `auto_resend_channel`
 - `telemetry_interval_hours`
 - `send_gap_seconds`
+- `room_keepalive_minutes`
 
 Note: MQTT, bot, and community MQTT settings were migrated to the `fanout_configs` table (managed via `/api/fanout`). They are no longer part of `AppSettings`.
 
@@ -465,6 +466,7 @@ All state is managed by `useRepeaterDashboard` hook. State resets on conversatio
 For room contacts (`type=3`), `ConversationPane.tsx` keeps the normal chat surface and mounts `RoomServerPanel` alongside it. The panel gates room chat behind the room-authenticated state and portals its sync status, Sync Now, Change Password and Tools controls into a slot in `ChatHeader` (`actionsSlotRef` / `toolbarTarget`), so rooms keep a single header row.
 
 - **Auto-connect**: opening a room logs in with the remembered password, or a blank (existing access / guest) login, unless the room synced within the last 15 minutes. A first-time connect shows a spinner with Cancel; cancelling ignores the in-flight reply and leaves the room at the login form for the rest of the session. A refused login returns to the form with the reason.
+- **Keep-alive** (opt-in, `room_keepalive_minutes`, 0 = off): room firmware stops pushing to a member after three unacknowledged posts, and a blank re-login does not reset that, but any request does. When enabled, the panel sends one status request after each login and then at most one per interval while the room is open in a visible tab.
 - **Unanswered logins**: a timeout keeps the chat open (reads as "No login reply yet") and is remembered like a sync. Any room post received after the login was sent counts as confirmation, since rooms only push posts to logged-in members (`lastPostAt` from `ConversationPane`).
 
 `ServerLoginStatusBanner` is shared between repeater and room login surfaces for inline status/error display.

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { RoomServerPanel, resetRoomCacheForTests } from '../components/RoomServerPanel';
 import { resetRememberedServerPasswordsForTests } from '../hooks/useRememberedServerPassword';
@@ -245,5 +245,103 @@ describe('RoomServerPanel', () => {
 
     expect(slot.querySelector('[aria-label="Sync Now"]')).not.toBeNull();
     slot.remove();
+  });
+
+  describe('keep-alive', () => {
+    const MINUTE = 60_000;
+    let visibility: DocumentVisibilityState;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      visibility = 'visible';
+      vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+      mockApi.roomLogin.mockResolvedValue(okResult);
+      mockApi.roomStatus.mockResolvedValue({});
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it('sends nothing beyond the login by default', async () => {
+      render(<RoomServerPanel contact={roomContact} />);
+      await advance(24 * 60 * MINUTE);
+
+      expect(mockApi.roomLogin).toHaveBeenCalledTimes(1);
+      expect(mockApi.roomStatus).not.toHaveBeenCalled();
+    });
+
+    it('follows each login, then repeats only at the interval', async () => {
+      // A stale sync opens straight to chat while the auto-login is in flight.
+      localStorage.setItem(lastSyncKey, String(Date.now() - 60 * MINUTE));
+      let finishLogin: (value: unknown) => void = () => {};
+      mockApi.roomLogin.mockReturnValueOnce(new Promise((resolve) => (finishLogin = resolve)));
+      render(<RoomServerPanel contact={roomContact} keepaliveMinutes={30} />);
+      await advance(0);
+      expect(mockApi.roomStatus).not.toHaveBeenCalled();
+
+      finishLogin(okResult);
+      await advance(0);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(1);
+
+      await advance(29 * MINUTE);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(1);
+      await advance(MINUTE);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(screen.getByLabelText('Sync Now'));
+      await advance(0);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(3);
+    });
+
+    it('pauses in a hidden tab, catches up once on return, and stops on close', async () => {
+      const { unmount } = render(<RoomServerPanel contact={roomContact} keepaliveMinutes={30} />);
+      await advance(0);
+      visibility = 'hidden';
+      await advance(120 * MINUTE);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(1);
+
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await advance(0);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(2);
+
+      unmount();
+      await advance(120 * MINUTE);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps to the interval when browser storage is unavailable', async () => {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('QuotaExceededError');
+      });
+      render(<RoomServerPanel contact={roomContact} keepaliveMinutes={30} />);
+      await advance(29 * MINUTE);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('recovers when the clock is set back', async () => {
+      const future = String(Date.now() + 24 * 60 * MINUTE);
+      localStorage.setItem(lastSyncKey, String(Date.now()));
+      localStorage.setItem(`remoteterm-room-last-keepalive:${roomContact.public_key}`, future);
+      render(<RoomServerPanel contact={roomContact} keepaliveMinutes={30} />);
+      await advance(MINUTE);
+      expect(mockApi.roomStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays quiet when the room refuses the login', async () => {
+      mockApi.roomLogin.mockResolvedValueOnce({
+        status: 'error',
+        authenticated: false,
+        message: 'no',
+      });
+      render(<RoomServerPanel contact={roomContact} keepaliveMinutes={30} />);
+      await advance(60 * MINUTE);
+      expect(mockApi.roomStatus).not.toHaveBeenCalled();
+    });
   });
 });

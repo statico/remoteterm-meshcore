@@ -3,7 +3,7 @@ import logging
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models import (
     CONTACT_TYPE_REPEATER,
@@ -33,6 +33,9 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 
 MAX_TRACKED_TELEMETRY_REPEATERS = 8
 MAX_TRACKED_TELEMETRY_CONTACTS = 8
+
+# Each keep-alive is mesh traffic, so an enabled interval has a floor.
+MIN_ROOM_KEEPALIVE_MINUTES = 15
 
 
 class AppSettingsUpdate(BaseModel):
@@ -130,6 +133,22 @@ class AppSettingsUpdate(BaseModel):
         le=MAX_SEND_GAP_SECONDS,
         description="Longest wait between outgoing sends when no echo is heard (0 = no wait)",
     )
+    room_keepalive_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=1440,
+        description=(
+            "Minutes between status requests to the room server open on screen "
+            f"(0 = never, otherwise at least {MIN_ROOM_KEEPALIVE_MINUTES})"
+        ),
+    )
+
+    @field_validator("room_keepalive_minutes")
+    @classmethod
+    def _limit_room_keepalive_traffic(cls, value: int | None) -> int | None:
+        if value and value < MIN_ROOM_KEEPALIVE_MINUTES:
+            raise ValueError(f"must be 0 or at least {MIN_ROOM_KEEPALIVE_MINUTES}")
+        return value
 
 
 class BlockKeyRequest(BaseModel):
@@ -346,6 +365,10 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
     if update.send_gap_seconds is not None:
         logger.info("Updating send_gap_seconds to %s", update.send_gap_seconds)
         kwargs["send_gap_seconds"] = update.send_gap_seconds
+
+    if update.room_keepalive_minutes is not None:
+        logger.info("Updating room_keepalive_minutes to %d", update.room_keepalive_minutes)
+        kwargs["room_keepalive_minutes"] = update.room_keepalive_minutes
 
     # Flood scope
     flood_scope_changed = False

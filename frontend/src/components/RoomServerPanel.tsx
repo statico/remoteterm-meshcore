@@ -29,6 +29,8 @@ interface RoomServerPanelProps {
   contact: Contact;
   /** received_at (epoch seconds) of the newest incoming post in this room. */
   lastPostAt?: number;
+  /** Minutes between keep-alive requests while this room is on screen; 0 = never. */
+  keepaliveMinutes?: number;
   /**
    * Header slot to render the sync/tools controls into. Omitted renders them
    * inline; null (slot not mounted yet) renders nothing.
@@ -130,22 +132,26 @@ function setCachedRoom(publicKey: string, entry: RoomCacheEntry) {
 // ---------------------------------------------------------------------------
 
 const LAST_SYNC_KEY_PREFIX = 'remoteterm-room-last-sync';
+const LAST_KEEPALIVE_KEY_PREFIX = 'remoteterm-room-last-keepalive';
+// Backs up the stored time: without it, unavailable storage would make every
+// check look overdue and put a request on the mesh each minute.
+const lastKeepaliveInTab = new Map<string, number>();
 // The room server keeps pushing new posts to members on its own; a re-login
 // only wakes a push loop that gave up on us, so it needn't run on every open.
 const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 
-function loadLastSync(publicKey: string): number | null {
+function loadLastSync(publicKey: string, prefix = LAST_SYNC_KEY_PREFIX): number | null {
   try {
-    const value = Number(localStorage.getItem(`${LAST_SYNC_KEY_PREFIX}:${publicKey}`));
+    const value = Number(localStorage.getItem(`${prefix}:${publicKey}`));
     return value > 0 ? value : null;
   } catch {
     return null;
   }
 }
 
-function saveLastSync(publicKey: string, at: number | null) {
+function saveLastSync(publicKey: string, at: number | null, prefix = LAST_SYNC_KEY_PREFIX) {
   try {
-    const key = `${LAST_SYNC_KEY_PREFIX}:${publicKey}`;
+    const key = `${prefix}:${publicKey}`;
     if (at === null) localStorage.removeItem(key);
     else localStorage.setItem(key, String(at));
   } catch {
@@ -155,11 +161,13 @@ function saveLastSync(publicKey: string, at: number | null) {
 
 export function resetRoomCacheForTests() {
   roomCache.clear();
+  lastKeepaliveInTab.clear();
 }
 
 export function RoomServerPanel({
   contact,
   lastPostAt = 0,
+  keepaliveMinutes = 0,
   toolbarTarget,
   onAuthenticatedChange,
 }: RoomServerPanelProps) {
@@ -259,11 +267,14 @@ export function RoomServerPanel({
   // ponytail: the backend request is not aborted; it holds the radio until its
   // own timeout. Add an abortable endpoint if that wait starts to bite.
   const loginAttemptRef = useRef(0);
+  // Mirrors loginLoading for effects that run before its state update renders.
+  const loginInFlightRef = useRef(false);
   const performLogin = useCallback(
     async (nextPassword: string, method: 'password' | 'blank') => {
       if (loginLoading) return;
 
       const attempt = ++loginAttemptRef.current;
+      loginInFlightRef.current = true;
       setLoginLoading(true);
       setLoginError(null);
       // Stamped with the send time so posts the login itself triggers (which
@@ -284,6 +295,9 @@ export function RoomServerPanel({
         // A lost reply is the usual timeout on a busy mesh; remember the room
         // so a reload opens to chat instead of the login form.
         saveLastSync(contact.public_key, sentAt);
+        // Makes the keep-alive below due now, when it is enabled.
+        saveLastSync(contact.public_key, null, LAST_KEEPALIVE_KEY_PREFIX);
+        lastKeepaliveInTab.delete(contact.public_key);
       } catch (err) {
         if (attempt !== loginAttemptRef.current) return;
         const message = err instanceof Error ? err.message : 'Unknown error';
@@ -294,7 +308,10 @@ export function RoomServerPanel({
         setAuthenticated(true);
         setLoginError(message);
       } finally {
-        if (attempt === loginAttemptRef.current) setLoginLoading(false);
+        if (attempt === loginAttemptRef.current) {
+          loginInFlightRef.current = false;
+          setLoginLoading(false);
+        }
       }
     },
     [contact.public_key, loginLoading]
@@ -302,6 +319,7 @@ export function RoomServerPanel({
 
   const handleCancelLogin = useCallback(() => {
     loginAttemptRef.current++;
+    loginInFlightRef.current = false;
     setLoginLoading(false);
     setAuthenticated(false);
   }, []);
@@ -327,6 +345,33 @@ export function RoomServerPanel({
     if (lastSync !== null && Date.now() - lastSync < AUTO_SYNC_INTERVAL_MS) return;
     void performLogin(storedPassword, storedPassword ? 'password' : 'blank');
   }, [cached, contact.public_key, storedPassword, performLogin]);
+
+  // A room stops pushing to a member after three unacknowledged posts, and a
+  // blank re-login does not restart it; any request does. Opt-in, because it is
+  // repeated mesh traffic. The stored time is shared by every tab.
+  useEffect(() => {
+    if (!keepaliveMinutes || !authenticated || loginLoading) return;
+    const sendIfDue = () => {
+      if (loginInFlightRef.current || document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      // A time in the future means the clock was set back, so it doesn't count.
+      const sentRecently = [
+        loadLastSync(contact.public_key, LAST_KEEPALIVE_KEY_PREFIX),
+        lastKeepaliveInTab.get(contact.public_key),
+      ].some((at) => at != null && at <= now && now - at < keepaliveMinutes * 60_000);
+      if (sentRecently) return;
+      saveLastSync(contact.public_key, now, LAST_KEEPALIVE_KEY_PREFIX);
+      lastKeepaliveInTab.set(contact.public_key, now);
+      void refreshPane('status', () => api.roomStatus(contact.public_key));
+    };
+    sendIfDue();
+    const timer = setInterval(sendIfDue, 60_000);
+    document.addEventListener('visibilitychange', sendIfDue);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', sendIfDue);
+    };
+  }, [authenticated, contact.public_key, keepaliveMinutes, loginLoading, refreshPane]);
 
   // Posts only reach logged-in members, so one arriving after an unconfirmed
   // attempt proves the login landed even though its reply did not.

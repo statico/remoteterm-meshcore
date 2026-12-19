@@ -89,6 +89,7 @@ const baseSettings: AppSettings = {
   reach_analyzer: false,
   reach_corescope_url: '',
   send_gap_seconds: 4,
+  room_keepalive_minutes: 0,
 };
 
 function PreferenceProviders({ children }: { children: ReactNode }) {
@@ -481,6 +482,24 @@ describe('SettingsModal', () => {
 
     await waitFor(() => {
       expect(onSaveAppSettings).toHaveBeenCalledWith({ send_gap_seconds: 6.5 });
+    });
+  });
+
+  it('saves a room keep-alive interval but refuses one below the minimum', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+    const input = screen.getByLabelText('Room Server Keep-Alive');
+    const save = screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0];
+
+    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.click(save);
+    expect(await screen.findByText(/Room keep-alive must be 0/)).toBeInTheDocument();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({ room_keepalive_minutes: 30 });
     });
   });
 

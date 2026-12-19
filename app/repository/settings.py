@@ -53,6 +53,7 @@ class SettingsUpdate(TypedDict, total=False):
     ollama_base_url: str | None
     ollama_model: str | None
     send_gap_seconds: float | None
+    room_keepalive_minutes: int | None
     reach_analyzer: bool | None
     reach_corescope_url: str | None
     llm_provider: str | None
@@ -142,6 +143,7 @@ class AppSettingsRepository:
             send_gap_seconds=_number_column(
                 row, "send_gap_seconds", float, DEFAULT_SEND_GAP_SECONDS
             ),
+            room_keepalive_minutes=_column(row, "room_keepalive_minutes") or 0,
         )
 
     @staticmethod

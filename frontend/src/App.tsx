@@ -707,6 +707,8 @@ export function App() {
               : null
           }
           reachEnabled={Boolean(appSettings?.reach_analyzer || appSettings?.reach_corescope_url)}
+          // Settings covers the open room without unmounting it.
+          roomKeepaliveMinutes={showSettings ? 0 : (appSettings?.room_keepalive_minutes ?? 0)}
           onNavigateToUnread={handleNavigateToUnread}
           targetMessageId={targetMessageId}
           hasNewerMessages={hasNewerMessages}

@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { api } from '../api';
 import { ConversationPane } from '../components/ConversationPane';
 import type { Channel, Contact, Conversation, HealthStatus, Message, RadioConfig } from '../types';
 import type { RawPacketStatsSessionState } from '../utils/rawPacketStats';
@@ -316,6 +317,25 @@ describe('ConversationPane', () => {
     rerender(<ConversationPane {...createProps(roomProps)} />);
     rerender(<ConversationPane {...createProps(roomProps)} />);
     expect(screen.getAllByTestId('room-server-panel')).toHaveLength(1);
+  });
+
+  it('keeps one unread summary across re-renders', async () => {
+    const summarize = vi
+      .spyOn(api, 'summarizeChannelUnread')
+      .mockResolvedValue({ summary: 'Catch-up', message_count: 2, reason: null });
+    const props: Partial<React.ComponentProps<typeof ConversationPane>> = {
+      activeConversation: { type: 'channel', id: channel.key, name: channel.name },
+      unreadSummaryAfter: 1700000000,
+    };
+    const { rerender } = render(<ConversationPane {...createProps(props)} />);
+    rerender(<ConversationPane {...createProps(props)} />);
+    rerender(<ConversationPane {...createProps(props)} />);
+
+    // A key shared with the sibling MessageList would leak a banner, and send
+    // another LLM request, on every re-render.
+    expect(await screen.findAllByText('Catch-up')).toHaveLength(1);
+    expect(summarize).toHaveBeenCalledTimes(1);
+    summarize.mockRestore();
   });
 
   it('remounts the room panel when switching between room servers', async () => {

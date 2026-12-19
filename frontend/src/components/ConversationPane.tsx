@@ -366,7 +366,8 @@ export function ConversationPane({
       )}
       {activeConversation.type === 'channel' && unreadSummaryAfter !== null && (
         <ChannelUnreadSummaryBanner
-          key={activeConversation.id}
+          // Prefixed: MessageList below is a sibling keyed on the same id.
+          key={`unread-summary-${activeConversation.id}`}
           channelKey={activeConversation.id}
           after={unreadSummaryAfter}
         />

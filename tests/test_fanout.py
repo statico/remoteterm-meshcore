@@ -1041,6 +1041,44 @@ class TestAppriseModule:
             mock_send.assert_called_once()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("bad_results", "bad_sends", "last_error"),
+        [
+            ([False, False, False], 3, "Apprise notify returned failure"),
+            # The latest failure is reported, not a stale earlier exception.
+            ([OSError("dns"), False, False], 3, "Apprise notify returned failure"),
+            ([OSError("dns"), True], 2, None),
+        ],
+    )
+    async def test_retries_only_the_failed_url(self, bad_results, bad_sends, last_error):
+        from unittest.mock import patch as _patch
+
+        from app.fanout.apprise_mod import AppriseModule
+
+        sent: list[str] = []
+        results = iter(bad_results)
+
+        def fake_send(url, body, **kwargs):
+            sent.append(url)
+            if url == "json://good":
+                return True
+            result = next(results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        mod = AppriseModule("test", {"urls": "json://good\njson://bad"})
+        with (
+            _patch("app.fanout.apprise_mod._send_sync", side_effect=fake_send),
+            _patch("app.fanout.apprise_mod._RETRY_DELAY_S", 0),
+        ):
+            await mod.on_message({"type": "PRIV", "text": "hi", "sender_name": "Alice"})
+
+        assert sent.count("json://good") == 1
+        assert sent.count("json://bad") == bad_sends
+        assert mod.last_error == last_error
+
+    @pytest.mark.asyncio
     async def test_sends_for_incoming_messages(self):
         from unittest.mock import patch as _patch
 

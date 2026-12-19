@@ -261,42 +261,43 @@ class AppriseModule(FanoutModule):
             markdown=markdown,
         )
 
-        last_exc: Exception | None = None
-        for attempt in range(_MAX_SEND_ATTEMPTS):
+        async def send(url: str) -> str | None:
+            """Send to one URL; return an error description, or None on success."""
             try:
                 success = await asyncio.to_thread(
                     _send_sync,
-                    urls,
+                    url,
                     body,
                     preserve_identity=preserve_identity,
                     markdown=markdown,
                 )
-                if success:
-                    self._set_last_error(None)
-                    return
-                logger.warning(
-                    "Apprise notification failed for module %s (attempt %d/%d)",
-                    self.config_id,
-                    attempt + 1,
-                    _MAX_SEND_ATTEMPTS,
-                )
             except Exception as exc:
-                last_exc = exc
-                logger.warning(
-                    "Apprise send error for module %s (attempt %d/%d): %s",
-                    self.config_id,
-                    attempt + 1,
-                    _MAX_SEND_ATTEMPTS,
-                    exc,
-                )
-            if attempt < _MAX_SEND_ATTEMPTS - 1:
-                await asyncio.sleep(_RETRY_DELAY_S)
+                return str(exc) or type(exc).__name__
+            return None if success else f"{self.service} notify returned failure"
 
-        # All attempts exhausted
-        if last_exc is not None:
-            self._set_last_error(str(last_exc))
-        else:
-            self._set_last_error(f"{self.service} notify returned failure")
+        # Send to each URL separately so a retry never repeats a delivered one.
+        pending = _parse_urls(urls)
+        errors: list[str] = []
+        for attempt in range(_MAX_SEND_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(_RETRY_DELAY_S)
+            results = await asyncio.gather(*(send(url) for url in pending))
+            errors = [error for error in results if error is not None]
+            if not errors:
+                self._set_last_error(None)
+                return
+            logger.warning(
+                "Apprise notification failed for module %s (attempt %d/%d, %d of %d URLs): %s",
+                self.config_id,
+                attempt + 1,
+                _MAX_SEND_ATTEMPTS,
+                len(errors),
+                len(pending),
+                errors[0],
+            )
+            pending = [url for url, error in zip(pending, results, strict=True) if error]
+
+        self._set_last_error(errors[0])
 
     @property
     def status(self) -> str:

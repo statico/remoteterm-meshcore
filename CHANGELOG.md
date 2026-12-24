@@ -1,3 +1,7 @@
+## [3.31.2] - 2026-12-23
+
+* Bugfix: Emoji reactions to people you have blocked are now hidden, along with their messages. Reactions that do not say who they are for still show
+
 ## [3.31.1] - 2026-12-23
 
 * Misc: Security updates for frontend dependencies: vite, es-toolkit, postcss-selector-parser, semver and parse5. We found no way for these to affect the published app; they matter mainly if you run the frontend development server on your network

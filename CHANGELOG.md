@@ -1,3 +1,7 @@
+## [3.31.1] - 2026-12-23
+
+* Misc: Security updates for frontend dependencies: vite, es-toolkit, postcss-selector-parser, semver and parse5. We found no way for these to affect the published app; they matter mainly if you run the frontend development server on your network
+
 ## [3.31.0] - 2026-12-19
 
 * Feature: Optional Room Server Keep-Alive restarts a room that stopped sending you new posts. Off by default because it adds mesh traffic (#22)

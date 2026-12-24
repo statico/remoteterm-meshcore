@@ -175,6 +175,83 @@ class TestMessageBlockFiltering:
         assert "outgoing to blocked" in texts
 
 
+class TestReactionTargetBlockFiltering:
+    """Reactions *to* a blocked user are hidden, not just messages from them."""
+
+    CHAN = "EE" * 16
+    BOB_KEY = "aa" * 32
+    HIDDEN = [
+        "Alice: \U0001f44d@[Bob]\nb45pc4ek",
+        "Alice: @[Bob]\u2764\ufe0f\ntpmh79ve",
+        "Alice: @[Bob] r:12ab:00",
+    ]
+    VISIBLE = [
+        "Alice: \U0001f44d@[Carol]\nb45pc4ek",
+        "Alice: \U0001f44d@[Bobby]\nb45pc4ek",
+        "Alice: @[Bob] nice antenna",
+        "Alice: see you @[Bob]\ntomorrow",  # "tomorrow" is a valid hash
+        "Alice: r:12ab:00",
+        "Alice: hello",
+    ]
+
+    @pytest.fixture(autouse=True)
+    async def _seed(self, test_db):
+        await ChannelRepository.upsert(key=self.CHAN, name="#react")
+        await ChannelRepository.update_last_read_at(self.CHAN, 0)
+        await ContactRepository.upsert({"public_key": self.BOB_KEY, "name": "Bob"})
+        await ContactRepository.upsert({"public_key": "bb" * 32})  # no name
+        now = int(time.time())
+        for i, text in enumerate([*self.HIDDEN, *self.VISIBLE]):
+            await MessageRepository.create(
+                msg_type="CHAN",
+                text=text,
+                received_at=now + i,
+                conversation_key=self.CHAN,
+                sender_timestamp=now + i,
+                sender_name="Alice",
+            )
+        await MessageRepository.create(
+            msg_type="CHAN",
+            text="Me: \U0001f44d@[Bob]\nb45pc4ek",
+            received_at=now + 50,
+            conversation_key=self.CHAN,
+            sender_timestamp=now + 50,
+            outgoing=True,
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "blocks",
+        [{"blocked_names": ["Bob"]}, {"blocked_keys": ["aa" * 32, "bb" * 32]}],
+        ids=["by-name", "by-key"],
+    )
+    async def test_hides_only_reactions_to_blocked_user(self, test_db, blocks):
+        expected = {*self.VISIBLE, "Me: \U0001f44d@[Bob]\nb45pc4ek"}
+
+        msgs = await MessageRepository.get_all(**blocks)
+        assert {m.text for m in msgs} == expected
+
+        around, _, _ = await MessageRepository.get_around(message_id=msgs[0].id, **blocks)
+        assert {m.text for m in around} == expected
+
+        unreads = await MessageRepository.get_unread_counts(**blocks)
+        assert unreads["counts"][f"channel-{self.CHAN}"] == len(self.VISIBLE)
+
+    @pytest.mark.asyncio
+    async def test_filter_works_on_pooled_reader_connections(self, tmp_path):
+        """File databases read through separate connections; each needs the function."""
+        from app.database import Database
+
+        db = Database(str(tmp_path / "t.db"))
+        await db.connect()
+        try:
+            async with db.readonly() as conn:
+                async with conn.execute("SELECT reaction_target(?)", (self.HIDDEN[0],)) as cur:
+                    assert (await cur.fetchone())[0] == "Bob"
+        finally:
+            await db.disconnect()
+
+
 class TestUnreadCountsBlockFiltering:
     """Unread counts should exclude messages from blocked keys/names."""
 

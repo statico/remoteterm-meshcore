@@ -246,6 +246,10 @@ export function App() {
   useEffect(() => {
     channelsRef.current = channels;
   }, [channels]);
+  const contactsRef = useRef(contacts);
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
 
   const handleToggleFavorite = useCallback(
     async (type: 'channel' | 'contact', id: string) => {
@@ -431,6 +435,7 @@ export function App() {
     setContacts,
     blockedKeysRef,
     blockedNamesRef,
+    contactsRef,
     channelsRef,
     activeConversationRef,
     observeMessage,
@@ -454,7 +459,7 @@ export function App() {
         const names = settings.blocked_names ?? [];
         const unblocked =
           prevKeys.some((k) => !keys.includes(k)) || prevNames.some((n) => !names.includes(n));
-        applyBlockListChange(keys, names, unblocked);
+        applyBlockListChange(keys, names, contactsRef.current, unblocked);
       }
       void refreshUnreads();
       setVisibilityVersion((current) => current + 1);

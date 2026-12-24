@@ -9,6 +9,8 @@ import { api } from '../api';
 import type { UseWebSocketOptions } from '../useWebSocket';
 import { toast } from '../components/ui/sonner';
 import { getStateKey } from '../utils/conversationState';
+import { parseSenderFromText } from '../utils/messageParser';
+import { reactionTargetName } from '../utils/meshcoreOpenPayloads';
 import { mergeContactIntoList } from '../utils/contactMerge';
 import { getContactDisplayName } from '../utils/pubkey';
 import { clearRawPackets, MAX_RAW_PACKETS, recordRawPacket } from '../stores/rawPacketStore';
@@ -34,6 +36,7 @@ interface UseRealtimeAppStateArgs {
   setContacts: Dispatch<SetStateAction<Contact[]>>;
   blockedKeysRef: MutableRefObject<string[]>;
   blockedNamesRef: MutableRefObject<string[]>;
+  contactsRef: MutableRefObject<Contact[]>;
   channelsRef: MutableRefObject<Channel[]>;
   activeConversationRef: MutableRefObject<Conversation | null>;
   observeMessage: (msg: Message) => { added: boolean; activeConversation: boolean };
@@ -64,7 +67,8 @@ interface UseRealtimeAppStateArgs {
 export function isMessageBlocked(
   msg: Message,
   blockedKeys: string[],
-  blockedNames: string[]
+  blockedNames: string[],
+  contacts: Contact[]
 ): boolean {
   if (msg.outgoing) {
     return false;
@@ -83,7 +87,23 @@ export function isMessageBlocked(
     }
   }
 
-  return blockedNames.length > 0 && !!msg.sender_name && blockedNames.includes(msg.sender_name);
+  if (msg.sender_name && blockedNames.includes(msg.sender_name)) {
+    return true;
+  }
+
+  if (blockedKeys.length === 0 && blockedNames.length === 0) {
+    return false;
+  }
+  // A reaction to a blocked user. It carries only a name, so a blocked key
+  // matches through its contact's name.
+  const target = reactionTargetName(
+    msg.type === 'CHAN' ? parseSenderFromText(msg.text).content : msg.text
+  );
+  return (
+    target !== null &&
+    (blockedNames.includes(target) ||
+      contacts.some((c) => c.name === target && blockedKeys.includes(c.public_key.toLowerCase())))
+  );
 }
 
 export function useRealtimeAppState({
@@ -97,6 +117,7 @@ export function useRealtimeAppState({
   setContacts,
   blockedKeysRef,
   blockedNamesRef,
+  contactsRef,
   channelsRef,
   activeConversationRef,
   observeMessage,
@@ -190,7 +211,14 @@ export function useRealtimeAppState({
           .catch(console.error);
       },
       onMessage: (msg: Message) => {
-        if (isMessageBlocked(msg, blockedKeysRef.current, blockedNamesRef.current)) {
+        if (
+          isMessageBlocked(
+            msg,
+            blockedKeysRef.current,
+            blockedNamesRef.current,
+            contactsRef.current
+          )
+        ) {
           return;
         }
 
@@ -280,6 +308,7 @@ export function useRealtimeAppState({
       activeConversationRef,
       blockedKeysRef,
       blockedNamesRef,
+      contactsRef,
       checkMention,
       fetchAllContacts,
       fetchConfig,

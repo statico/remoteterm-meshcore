@@ -185,6 +185,17 @@ export function splitReplyMention(text: string): SplitReplyMention | null {
   return { mention: match[1], body: match[2] };
 }
 
+/**
+ * Name of the user a reaction targets, or null when the text is not a reaction
+ * or does not say. Mirrored by reaction_target() in app/database.py.
+ */
+export function reactionTargetName(text: string): string | null {
+  const named = parseMeshCoreOneReaction(text)?.targetSender;
+  if (named) return named;
+  const reply = splitReplyMention(text);
+  return reply && parseReaction(reply.body) ? reply.mention.slice(2, -1) : null;
+}
+
 // --- Encoding (sending) ---
 
 // meshcore-open hashes the reaction target with Dart's String.hashCode, so we

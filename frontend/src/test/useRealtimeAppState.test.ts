@@ -84,6 +84,7 @@ function createRealtimeArgs(overrides: Partial<Parameters<typeof useRealtimeAppS
       blockedKeysRef: { current: [] as string[] },
       channelsRef: { current: [publicChannel] },
       blockedNamesRef: { current: [] as string[] },
+      contactsRef: { current: [] as Contact[] },
       activeConversationRef: { current: null as Conversation | null },
       observeMessage: vi.fn(() => ({ added: false, activeConversation: false })),
       recordMessageEvent: vi.fn(),
@@ -330,15 +331,36 @@ describe('isMessageBlocked', () => {
 
   it('blocks DMs by conversation key and channel messages by sender key, case-insensitively', () => {
     expect(
-      isMessageBlocked({ ...incomingDm, conversation_key: key.toUpperCase() }, [key], [])
+      isMessageBlocked({ ...incomingDm, conversation_key: key.toUpperCase() }, [key], [], [])
     ).toBe(true);
-    expect(isMessageBlocked(chan, [key], [])).toBe(true);
-    expect(isMessageBlocked(chan, ['bb'.repeat(32)], [])).toBe(false);
+    expect(isMessageBlocked(chan, [key], [], [])).toBe(true);
+    expect(isMessageBlocked(chan, ['bb'.repeat(32)], [], [])).toBe(false);
   });
 
   it('blocks by exact sender name and never blocks outgoing messages', () => {
-    expect(isMessageBlocked(chan, [], ['Alice'])).toBe(true);
-    expect(isMessageBlocked(chan, [], ['alice'])).toBe(false);
-    expect(isMessageBlocked({ ...chan, outgoing: true }, [key], ['Alice'])).toBe(false);
+    expect(isMessageBlocked(chan, [], ['Alice'], [])).toBe(true);
+    expect(isMessageBlocked(chan, [], ['alice'], [])).toBe(false);
+    expect(isMessageBlocked({ ...chan, outgoing: true }, [key], ['Alice'], [])).toBe(false);
+  });
+
+  it('blocks reactions to a blocked user, by name or by key', () => {
+    const bobKey = 'bb'.repeat(32);
+    const contacts = [{ public_key: bobKey, name: 'Bob' } as Contact];
+    const blocked = (text: string, extra: Partial<Message> = {}) => {
+      const msg = { ...chan, text, ...extra };
+      const byName = isMessageBlocked(msg, [], ['Bob'], contacts);
+      expect(isMessageBlocked(msg, [bobKey], [], contacts)).toBe(byName);
+      return byName;
+    };
+
+    expect(blocked('Alice: \u{1F44D}@[Bob]\nb45pc4ek')).toBe(true);
+    expect(blocked('Alice: @[Bob]\u2764\ufe0f\ntpmh79ve')).toBe(true);
+    expect(blocked('Alice: @[Bob] r:12ab:00')).toBe(true);
+    expect(blocked('@[Bob] r:12ab:00', { type: 'PRIV' })).toBe(true);
+
+    expect(blocked('Alice: \u{1F44D}@[Carol]\nb45pc4ek')).toBe(false);
+    expect(blocked('Alice: @[Bob] nice antenna')).toBe(false);
+    expect(blocked('Alice: see you @[Bob]\ntomorrow')).toBe(false);
+    expect(blocked('Alice: \u{1F44D}@[Bob]\nb45pc4ek', { outgoing: true })).toBe(false);
   });
 });

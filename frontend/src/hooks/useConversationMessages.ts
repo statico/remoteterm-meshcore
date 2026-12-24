@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from '../components/ui/sonner';
 import { api, isAbortError } from '../api';
 import { takePrefetchedMessages } from '../prefetch';
-import type { Conversation, Message, MessagePath } from '../types';
+import type { Contact, Conversation, Message, MessagePath } from '../types';
 import { getMessageContentKey } from '../utils/messageIdentity';
 import { isMessageBlocked } from './useRealtimeAppState';
 
@@ -278,6 +278,7 @@ interface UseConversationMessagesResult {
   applyBlockListChange: (
     blockedKeys: string[],
     blockedNames: string[],
+    contacts: Contact[],
     refetchUnblocked: boolean
   ) => void;
 }
@@ -936,13 +937,18 @@ export function useConversationMessages(
    * cache entries are dropped; they reload when opened.
    */
   const applyBlockListChange = useCallback(
-    (blockedKeys: string[], blockedNames: string[], refetchUnblocked: boolean) => {
+    (
+      blockedKeys: string[],
+      blockedNames: string[],
+      contacts: Contact[],
+      refetchUnblocked: boolean
+    ) => {
       conversationMessageCache.clear();
       const conversation = activeConversationRef.current;
       if (!isMessageConversation(conversation)) return;
 
       const visible = messagesRef.current.filter(
-        (msg) => !isMessageBlocked(msg, blockedKeys, blockedNames)
+        (msg) => !isMessageBlocked(msg, blockedKeys, blockedNames, contacts)
       );
       if (visible.length !== messagesRef.current.length) {
         messagesRef.current = visible;

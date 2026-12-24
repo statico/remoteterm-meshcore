@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,6 +10,25 @@ import aiosqlite
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Emoji reactions that name whose message they target, after the optional
+# "Sender: " prefix of stored channel text. Mirrors reactionTargetName() in
+# frontend/src/utils/meshcoreOpenPayloads.ts, which documents the formats.
+_EMOJI = "[\u00a9\u00ae\u203c-\u2b55\u3030\u303d\u3297\u3299\U0001f000-\U0001ffff]"
+_REACTION_TARGET = re.compile(
+    r"(?:[^:]{1,49}: )?(?:"
+    rf"{_EMOJI}[^@\[\]\n]*@\[([^\]\n]+)\]\n[0-9A-TV-Za-tv-z]{{8}}"
+    rf"|@\[([^\]\n]+)\] *{_EMOJI}[^\n]*\n[0-9A-TV-Za-tv-z]{{8}}"
+    r"|@\[([^\]\n]+)\]\s+r:[0-9a-f]{4}:[0-9a-f]{2}"
+    r")"
+)
+
+
+def reaction_target(text: str) -> str | None:
+    """Name of the user a reaction targets, or None. Also callable from SQL."""
+    match = _REACTION_TARGET.fullmatch(text.strip())
+    return match[match.lastindex] if match and match.lastindex else None
+
 
 SCHEMA_TABLES = """
 CREATE TABLE IF NOT EXISTS contacts (
@@ -282,6 +302,9 @@ class Database:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._connection = await aiosqlite.connect(self.db_path)
         self._connection.row_factory = aiosqlite.Row
+        await self._connection.create_function(
+            "reaction_target", 1, reaction_target, deterministic=True
+        )
 
         # WAL mode: faster writes, concurrent readers during writes, no journal file churn.
         # Persists in the DB file but we set it explicitly on every connection.
@@ -342,6 +365,7 @@ class Database:
         for _ in range(READER_POOL_SIZE):
             conn = await aiosqlite.connect(uri, uri=True)
             conn.row_factory = aiosqlite.Row
+            await conn.create_function("reaction_target", 1, reaction_target, deterministic=True)
             await conn.execute("PRAGMA busy_timeout = 5000")
             await conn.execute(f"PRAGMA cache_size = {READER_CACHE_KB}")
             await conn.execute("PRAGMA temp_store = MEMORY")

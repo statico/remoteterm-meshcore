@@ -334,6 +334,14 @@ class MessageRepository:
         prefix = f"{message_alias}." if message_alias else ""
         blocked_matchers: list[str] = []
         params: list[Any] = []
+        # Reactions to a blocked user are hidden too. They carry only a name, so
+        # a blocked key matches through its contact's name. INSTR keeps the
+        # Python function off ordinary rows; COALESCE because NOT(NULL) would
+        # drop the row.
+        reaction_to = (
+            f"(INSTR({prefix}text, '@[') > 0"
+            f" AND COALESCE(reaction_target({prefix}text) IN ({{}}), 0))"
+        )
 
         if blocked_keys:
             placeholders = ",".join("?" for _ in blocked_keys)
@@ -346,12 +354,20 @@ class MessageRepository:
                 f" AND {prefix}sender_key IN ({placeholders}))"
             )
             params.extend(blocked_keys)
+            blocked_matchers.append(
+                reaction_to.format(
+                    f"SELECT name FROM contacts WHERE public_key IN ({placeholders})"
+                )
+            )
+            params.extend(blocked_keys)
 
         if blocked_names:
             placeholders = ",".join("?" for _ in blocked_names)
             blocked_matchers.append(
                 f"({prefix}sender_name IS NOT NULL AND {prefix}sender_name IN ({placeholders}))"
             )
+            params.extend(blocked_names)
+            blocked_matchers.append(reaction_to.format(placeholders))
             params.extend(blocked_names)
 
         if not blocked_matchers:

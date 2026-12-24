@@ -957,7 +957,7 @@ describe('useConversationMessages block-list changes', () => {
     });
 
     act(() => {
-      result.current.applyBlockListChange(['bbbb'], [], false);
+      result.current.applyBlockListChange(['bbbb'], [], [], false);
     });
 
     expect(ids(result.current.messages)).toEqual([2, 4, 6]);
@@ -974,7 +974,7 @@ describe('useConversationMessages block-list changes', () => {
     const { result } = await openChannel([...all, mine]);
 
     act(() => {
-      result.current.applyBlockListChange([], ['Bob'], false);
+      result.current.applyBlockListChange([], ['Bob'], [], false);
     });
 
     expect(ids(result.current.messages)).toEqual([2, 4, 6, 7]);
@@ -987,7 +987,7 @@ describe('useConversationMessages block-list changes', () => {
     mockGetMessages.mockResolvedValueOnce(all.filter((m) => m.id > 2));
 
     act(() => {
-      result.current.applyBlockListChange([], [], true);
+      result.current.applyBlockListChange([], [], [], true);
     });
 
     await waitFor(() => expect(ids(result.current.messages)).toEqual([2, 3, 4, 5, 6]));
@@ -1016,7 +1016,7 @@ describe('useConversationMessages block-list changes', () => {
     mockGetMessages.mockResolvedValueOnce(all.filter((m) => m.id > 2));
 
     act(() => {
-      result.current.applyBlockListChange([], [], true);
+      result.current.applyBlockListChange([], [], [], true);
     });
 
     await waitFor(() => expect(ids(result.current.messages)).toEqual([2, 3, 4]));

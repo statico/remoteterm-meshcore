@@ -38,6 +38,7 @@ interface SettingsModalBaseProps {
   onSaveAppSettings: (update: AppSettingsUpdate) => Promise<void>;
   onSetPrivateKey: (key: string) => Promise<void>;
   onReboot: () => Promise<void>;
+  onRefreshConfig: () => Promise<void>;
   onDisconnect: () => Promise<void>;
   onReconnect: () => Promise<void>;
   onAdvertise: (mode: RadioAdvertMode) => Promise<void>;
@@ -81,6 +82,7 @@ export function SettingsModal(props: SettingsModalProps) {
     onSaveAppSettings,
     onSetPrivateKey,
     onReboot,
+    onRefreshConfig,
     onDisconnect,
     onReconnect,
     onAdvertise,
@@ -219,6 +221,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 onSaveAppSettings={onSaveAppSettings}
                 onSetPrivateKey={onSetPrivateKey}
                 onReboot={onReboot}
+                onRefreshConfig={onRefreshConfig}
                 onDisconnect={onDisconnect}
                 onReconnect={onReconnect}
                 onAdvertise={onAdvertise}

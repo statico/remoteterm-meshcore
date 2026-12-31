@@ -817,6 +817,7 @@ export function App() {
           onSaveAppSettings={handleSaveAppSettings}
           onSetPrivateKey={handleSetPrivateKey}
           onReboot={handleReboot}
+          onRefreshConfig={fetchConfig}
           onDisconnect={handleDisconnect}
           onReconnect={handleReconnect}
           onAdvertise={handleAdvertise}

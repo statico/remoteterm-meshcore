@@ -41,6 +41,7 @@ app/
 │   ├── contact_reconciliation.py # Prefix-claim, sender-key backfill, name-history wiring
 │   ├── flood_scope.py           # Firmware-version-aware flood-scope set/clear command seam
 │   ├── radio_lifecycle.py       # Post-connect setup and reconnect/setup helpers
+│   ├── radio_cli.py             # CLI commands on the connected radio; must not log command or reply text
 │   ├── radio_commands.py        # Radio config/private-key command workflows
 │   ├── radio_stats.py           # In-memory local radio stats sampling and noise-floor history
 │   └── radio_runtime.py         # Router/dependency seam over the global RadioManager
@@ -247,6 +248,7 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - `POST /radio/discover-regions` — sweep nearby repeaters via the guest anon regions request; aggregates flood-allowed region names into a deduped union for merging into `known_regions` (direct-routed, so only in-range repeaters answer; optional `public_keys`, else recent repeaters)
 - `POST /radio/trace` — send a multi-hop trace loop through known repeaters and back to the local radio
 - `POST /radio/disconnect`
+- `POST /radio/command` — run a CLI command on the connected radio (companion firmware 1.18+)
 - `POST /radio/reboot`
 - `POST /radio/reconnect`
 
@@ -463,6 +465,7 @@ tests/
 ├── test_packets_router.py      # Packets router endpoints (decrypt, maintenance)
 ├── test_path_utils.py          # Path hex rendering helpers
 ├── test_radio.py               # RadioManager, serial detection
+├── test_radio_cli.py            # CLI commands on the connected radio
 ├── test_radio_commands_service.py # Radio config/private-key service workflows
 ├── test_radio_lifecycle_service.py # Reconnect/setup orchestration helpers
 ├── test_radio_operation.py     # radio_operation() context manager

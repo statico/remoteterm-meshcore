@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from app.models import (
     CONTACT_TYPE_REPEATER,
+    CommandRequest,
+    CommandResponse,
     Contact,
     ContactUpsert,
     RadioDiscoveryRequest,
@@ -32,6 +34,13 @@ from app.routers.server_control import _monotonic
 from app.services.contact_reconciliation import (
     promote_prefix_contacts_for_contact,
     reconcile_contact_messages,
+)
+from app.services.radio_cli import (
+    MAX_CLI_COMMAND_BYTES,
+    LocalCliRejectedError,
+    changes_settings,
+    firmware_supports_local_cli,
+    run_local_cli_command,
 )
 from app.services.radio_commands import (
     KeystoreRefreshError,
@@ -87,6 +96,10 @@ class RadioConfigResponse(BaseModel):
     )
     path_hash_mode_supported: bool = Field(
         default=False, description="Whether firmware supports path hash mode setting"
+    )
+    cli_supported: bool = Field(
+        default=False,
+        description="Whether the connected radio accepts CLI commands (companion firmware 1.18+)",
     )
     advert_location_source: AdvertLocationSource = Field(
         default="current",
@@ -374,6 +387,7 @@ async def get_radio_config() -> RadioConfigResponse:
         ),
         path_hash_mode=radio_manager.path_hash_mode,
         path_hash_mode_supported=radio_manager.path_hash_mode_supported,
+        cli_supported=firmware_supports_local_cli(radio_manager.firmware_ver_code),
         advert_location_source=advert_location_source,
         multi_acks_enabled=bool(info.get("multi_acks", 0)),
         telemetry_mode_base=info.get("telemetry_mode_base", 0),
@@ -402,6 +416,49 @@ async def update_radio_config(update: RadioConfigUpdate) -> RadioConfigResponse:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return await get_radio_config()
+
+
+async def _refresh_radio_state_after_cli(mc) -> None:
+    """Re-read cached settings a CLI ``set`` may have changed (best effort)."""
+    try:
+        await mc.commands.send_appstart()
+        result = await mc.commands.send_device_query()
+        mode = result.payload.get("path_hash_mode")
+        if isinstance(mode, int):
+            radio_manager.path_hash_mode = mode
+    except Exception as exc:
+        logger.warning("Failed to refresh radio settings after a CLI command: %s", exc)
+
+
+@router.post("/command", response_model=CommandResponse)
+async def send_radio_command(request: CommandRequest) -> CommandResponse:
+    """Run a CLI command on the connected radio itself. Nothing is sent over the mesh.
+
+    Needs companion firmware 1.18 or newer (see ``cli_supported`` in the radio config).
+    """
+    radio_manager.require_connected()
+
+    if not firmware_supports_local_cli(radio_manager.firmware_ver_code):
+        raise HTTPException(
+            status_code=400, detail="CLI commands need companion firmware 1.18 or newer"
+        )
+    if len(request.command.encode("utf-8")) > MAX_CLI_COMMAND_BYTES:
+        raise HTTPException(
+            status_code=422, detail=f"Command is longer than {MAX_CLI_COMMAND_BYTES} bytes"
+        )
+
+    async with radio_manager.radio_operation("local_cli_command") as mc:
+        try:
+            reply = await run_local_cli_command(mc, request.command)
+        except LocalCliRejectedError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if changes_settings(request.command):
+            await _refresh_radio_state_after_cli(mc)
+
+    return CommandResponse(
+        command=request.command,
+        response=reply if reply is not None else "(no response - command may have been processed)",
+    )
 
 
 @router.get("/private-key")

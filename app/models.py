@@ -878,18 +878,18 @@ class PathDiscoveryResponse(BaseModel):
 
 
 class CommandRequest(BaseModel):
-    """Request to send a CLI command to a repeater."""
+    """Request to send a CLI command to a repeater, room server, or the connected radio."""
 
     command: str = Field(min_length=1, description="CLI command to send")
 
 
 class CommandResponse(BaseModel):
-    """Response from a repeater CLI command."""
+    """Response to a CLI command."""
 
     command: str = Field(description="The command that was sent")
-    response: str = Field(description="Response from the repeater")
+    response: str = Field(description="Response from the node")
     sender_timestamp: int | None = Field(
-        default=None, description="Timestamp from the repeater's response"
+        default=None, description="Timestamp from a remote node's response"
     )
 
 

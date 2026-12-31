@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '../ui/dialog';
 import { api } from '../../api';
+import { LocalRadioConsole } from './LocalRadioConsole';
 import { RADIO_PRESETS } from '../../utils/radioPresets';
 import { stripRegionScopePrefix } from '../../utils/regionScope';
 import type {
@@ -146,6 +147,7 @@ export function SettingsRadioSection({
   onSaveAppSettings,
   onSetPrivateKey,
   onReboot,
+  onRefreshConfig,
   onDisconnect,
   onReconnect,
   onAdvertise,
@@ -166,6 +168,7 @@ export function SettingsRadioSection({
   onSaveAppSettings: (update: AppSettingsUpdate) => Promise<void>;
   onSetPrivateKey: (key: string) => Promise<void>;
   onReboot: () => Promise<void>;
+  onRefreshConfig: () => Promise<void>;
   onDisconnect: () => Promise<void>;
   onReconnect: () => Promise<void>;
   onAdvertise: (mode: RadioAdvertMode) => Promise<void>;
@@ -976,6 +979,11 @@ export function SettingsRadioSection({
           </div>
         </div>
       )}
+
+      <LocalRadioConsole
+        supported={config.cli_supported ?? false}
+        onRefreshConfig={onRefreshConfig}
+      />
 
       <Separator />
 

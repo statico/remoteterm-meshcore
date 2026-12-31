@@ -468,6 +468,10 @@ async def create_fallback_channel_message(
         sender_key=resolved_sender_key,
     )
     if msg_id is None:
+        if path is None:
+            # The RX log already counted this reception; counting the queued copy
+            # too would add a false echo to our own messages.
+            return None
         await handle_duplicate_message(
             packet_id=None,
             msg_type="CHAN",

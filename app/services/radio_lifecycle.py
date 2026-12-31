@@ -29,6 +29,7 @@ async def run_post_connect_setup(radio_manager) -> None:
     from app.keystore import export_and_store_private_key
     from app.radio_sync import (
         drain_pending_messages,
+        load_channels_into_slots,
         send_advertisement,
         start_message_polling,
         start_periodic_advert,
@@ -243,6 +244,8 @@ async def run_post_connect_setup(radio_manager) -> None:
                     if drained > 0:
                         logger.info("Drained %d pending message(s)", drained)
                     radio_manager.clear_pending_message_channel_slots()
+                    # After the drain: queued messages name only a slot number.
+                    await load_channels_into_slots(mc)
 
                 await mc.start_auto_message_fetching()
                 logger.info("Auto message fetching started")

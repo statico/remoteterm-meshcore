@@ -334,15 +334,13 @@ class RadioManager:
     ) -> tuple[int, bool, str | None]:
         """Choose a radio slot for a channel send.
 
-        Returns `(slot, needs_configure, evicted_channel_key)`.
+        Returns `(slot, needs_configure, evicted_channel_key)`. When slot reuse is
+        disabled the slot is still tracked, but always has to be rewritten.
         """
-        if not self.channel_slot_reuse_enabled():
-            return preferred_slot, True, None
-
         normalized_key = channel_key.upper()
         cached_slot = self._channel_slot_by_key.get(normalized_key)
         if cached_slot is not None:
-            return cached_slot, False, None
+            return cached_slot, not self.channel_slot_reuse_enabled(), None
 
         capacity = self.get_channel_send_cache_capacity()
         if len(self._channel_slot_by_key) < capacity:
@@ -354,9 +352,6 @@ class RadioManager:
 
     def note_channel_slot_loaded(self, channel_key: str, slot: int) -> None:
         """Record that a channel is now resident in the given radio slot."""
-        if not self.channel_slot_reuse_enabled():
-            return
-
         normalized_key = channel_key.upper()
         previous_slot = self._channel_slot_by_key.pop(normalized_key, None)
         if previous_slot is not None and previous_slot != slot:
@@ -371,15 +366,16 @@ class RadioManager:
 
     def note_channel_slot_used(self, channel_key: str) -> None:
         """Refresh LRU order for a previously loaded channel slot."""
-        if not self.channel_slot_reuse_enabled():
-            return
-
         normalized_key = channel_key.upper()
         slot = self._channel_slot_by_key.get(normalized_key)
         if slot is None:
             return
         self._channel_slot_by_key.move_to_end(normalized_key)
         self._channel_key_by_slot[slot] = normalized_key
+
+    def get_channel_key_for_slot(self, slot: int) -> str | None:
+        """Return the channel key the app last loaded into a radio slot, if known."""
+        return self._channel_key_by_slot.get(slot)
 
     def invalidate_cached_channel_slot(self, channel_key: str) -> None:
         """Drop any cached slot assignment for a channel key."""

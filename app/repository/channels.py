@@ -76,6 +76,25 @@ class ChannelRepository:
         ]
 
     @staticmethod
+    async def get_keys_by_slot_priority() -> list[str]:
+        """Return channel keys, most deserving of a radio slot first.
+
+        Favorites, then unmuted channels, then the most recently active.
+        """
+        async with db.readonly() as conn:
+            async with conn.execute(
+                """
+                SELECT key FROM channels
+                ORDER BY favorite DESC, muted ASC, (
+                    SELECT received_at FROM messages
+                    WHERE type = 'CHAN' AND conversation_key = channels.key
+                    ORDER BY received_at DESC LIMIT 1
+                ) DESC, name
+                """
+            ) as cursor:
+                return [row["key"] for row in await cursor.fetchall()]
+
+    @staticmethod
     async def set_favorite(key: str, value: bool) -> bool:
         """Set or clear the favorite flag for a channel. Returns True if row was found."""
         async with db.tx() as conn:

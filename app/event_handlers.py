@@ -306,12 +306,28 @@ async def on_ack(event: "Event") -> None:
         logger.debug("ACK code %s does not match any pending messages", ack_code)
 
 
+async def on_channel_message(event: "Event") -> None:
+    """Handle a channel message pulled from the radio's queue."""
+    from app.radio_sync import store_queued_channel_message
+
+    await store_queued_channel_message(event.payload)
+
+
+async def on_library_reconnect(event: "Event") -> None:
+    """Check the channel slots after the meshcore library reconnected by itself."""
+    if event.payload.get("reconnected"):
+        from app.radio_sync import resync_channel_slots
+
+        await resync_channel_slots()
+
+
 def register_event_handlers(meshcore) -> None:
     """Register event handlers with the MeshCore instance.
 
-    Note: CHANNEL_MSG_RECV and ADVERTISEMENT events are NOT subscribed.
-    These are handled by the packet processor via RX_LOG_DATA to avoid
-    duplicate processing and ensure consistent handling.
+    Note: ADVERTISEMENT events are NOT subscribed. They are handled by the packet
+    processor via RX_LOG_DATA to avoid duplicate processing. Channel messages also
+    come from RX_LOG_DATA; CHANNEL_MSG_RECV only fills in those that firmware leaves
+    out of the RX log because the raw packet is over 173 bytes.
 
     This function is safe to call multiple times (e.g., after reconnect).
     Existing handlers are unsubscribed before new ones are registered.
@@ -330,6 +346,8 @@ def register_event_handlers(meshcore) -> None:
 
     # Register handlers and track subscriptions
     _active_subscriptions.append(meshcore.subscribe(EventType.CONTACT_MSG_RECV, on_contact_message))
+    _active_subscriptions.append(meshcore.subscribe(EventType.CHANNEL_MSG_RECV, on_channel_message))
+    _active_subscriptions.append(meshcore.subscribe(EventType.CONNECTED, on_library_reconnect))
     _active_subscriptions.append(meshcore.subscribe(EventType.RX_LOG_DATA, on_rx_log_data))
     _active_subscriptions.append(meshcore.subscribe(EventType.PATH_UPDATE, on_path_update))
     _active_subscriptions.append(meshcore.subscribe(EventType.NEW_CONTACT, on_new_contact))

@@ -431,6 +431,11 @@ async def toggle_favorite(request: FavoriteRequest) -> FavoriteToggleResponse:
         new_value = not channel.favorite
         await ChannelRepository.set_favorite(request.id, new_value)
         logger.info("%s channel favorite: %s", "Added" if new_value else "Removed", request.id[:12])
+        # Favorites get a radio slot first
+        if new_value:
+            from app.radio_sync import refresh_channel_slots
+
+            asyncio.create_task(refresh_channel_slots())
 
     return FavoriteToggleResponse(type=request.type, id=request.id, favorite=new_value)
 

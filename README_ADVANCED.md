@@ -21,6 +21,12 @@ By default the app relies on radio events plus MeshCore auto-fetch for incoming 
 
 If the audit finds a mismatch, you'll see an error in the application UI and your logs.
 
+### Long Channel Messages
+
+The radio does not report packets over 173 bytes in its receive log ([MeshCore#3022](https://github.com/meshcore-dev/MeshCore/issues/3022)). RemoteTerm gets those channel messages from the radio's message queue instead, which works only for channels that are loaded on the radio. RemoteTerm loads as many channels as the radio has slots for (often 40): favorites first, then unmuted channels, then the most recently active. If you have more channels than slots, favorite the ones where you do not want to miss long messages.
+
+If you delete a channel while the radio is disconnected, the channel comes back at the next connect. Delete it again while the radio is connected.
+
 ### Message Poll Fallback
 
 If you see that warning, or if messages on the radio never show up in the app, try `MESHCORE_ENABLE_MESSAGE_POLL_FALLBACK=true` to switch that task into a more aggressive 10-second safety net.

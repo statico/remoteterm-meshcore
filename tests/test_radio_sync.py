@@ -1098,11 +1098,11 @@ class TestBackgroundContactReconcile:
 
 
 class TestSyncAndOffloadChannels:
-    """Test sync_and_offload_channels: pull channels from radio, save to DB, clear from radio."""
+    """Test sync_and_offload_channels: pull channels from radio, save to DB, track slots."""
 
     @pytest.mark.asyncio
-    async def test_syncs_valid_channel_and_clears(self, test_db):
-        """Valid channel is upserted to DB and cleared from radio."""
+    async def test_syncs_valid_channel_and_keeps_it_loaded(self, test_db):
+        """Valid channel is upserted to DB and stays in its radio slot."""
         from app.radio_sync import sync_and_offload_channels
 
         channel_result = MagicMock()
@@ -1126,7 +1126,9 @@ class TestSyncAndOffloadChannels:
         result = await sync_and_offload_channels(mock_mc)
 
         assert result["synced"] == 1
-        assert result["cleared"] == 1
+        assert result["cleared"] == 0
+        mock_mc.commands.set_channel.assert_not_called()
+        assert radio_manager.get_cached_channel_slot("8B3387E9C5CDEA6AC9E5EDBAA115CD72") == 0
 
         # Verify channel is in real DB
         channel = await ChannelRepository.get_by_key("8B3387E9C5CDEA6AC9E5EDBAA115CD72")
@@ -1213,8 +1215,8 @@ class TestSyncAndOffloadChannels:
         assert channel.is_hashtag is False
 
     @pytest.mark.asyncio
-    async def test_clears_channel_with_empty_name_and_zero_key(self, test_db):
-        """Cleared channels are set with empty name and 16 zero bytes."""
+    async def test_clears_duplicate_slot_with_empty_name_and_zero_key(self, test_db):
+        """A second slot with the same key is set to an empty name and 16 zero bytes."""
         from app.radio_sync import sync_and_offload_channels
 
         channel_result = MagicMock()
@@ -1228,7 +1230,9 @@ class TestSyncAndOffloadChannels:
         other_result.type = EventType.ERROR
 
         mock_mc = MagicMock()
-        mock_mc.commands.get_channel = AsyncMock(side_effect=[channel_result] + [other_result] * 39)
+        mock_mc.commands.get_channel = AsyncMock(
+            side_effect=[channel_result] * 2 + [other_result] * 38
+        )
 
         clear_result = MagicMock()
         clear_result.type = EventType.OK
@@ -1237,7 +1241,7 @@ class TestSyncAndOffloadChannels:
         await sync_and_offload_channels(mock_mc)
 
         mock_mc.commands.set_channel.assert_called_once_with(
-            channel_idx=0,
+            channel_idx=1,
             channel_name="",
             channel_secret=bytes(16),
         )
@@ -1255,13 +1259,13 @@ class TestSyncAndOffloadChannels:
                 "channel_name": f"#ch{i}",
                 "channel_secret": bytes([i + 1] * 16),
             }
-            channel_results.append(r)
+            channel_results += [r, r]  # Each channel also has a duplicate slot
 
         other_result = MagicMock()
         other_result.type = EventType.ERROR
 
         mock_mc = MagicMock()
-        mock_mc.commands.get_channel = AsyncMock(side_effect=channel_results + [other_result] * 38)
+        mock_mc.commands.get_channel = AsyncMock(side_effect=channel_results + [other_result] * 36)
 
         fail_result = MagicMock()
         fail_result.type = EventType.ERROR
@@ -1274,7 +1278,7 @@ class TestSyncAndOffloadChannels:
 
         result = await sync_and_offload_channels(mock_mc)
 
-        assert result["synced"] == 2
+        assert result["synced"] == 4
         assert result["cleared"] == 1
 
     @pytest.mark.asyncio
@@ -1297,7 +1301,7 @@ class TestSyncAndOffloadChannels:
 
     @pytest.mark.asyncio
     async def test_channel_offload_resets_send_slot_cache(self):
-        """Clearing radio channels should invalidate session-local send-slot reuse state."""
+        """Reading the radio channels again should invalidate session-local send-slot reuse state."""
         from app.radio_sync import sync_and_offload_channels
 
         empty_result = MagicMock()
@@ -1335,6 +1339,247 @@ class TestSyncAndOffloadChannels:
         await sync_and_offload_channels(mock_mc)
 
         assert radio_manager.get_pending_message_channel_key(0) == channel_key.upper()
+
+
+class FakeSlots:
+    """A radio that holds channels in slots, like the firmware does."""
+
+    def __init__(self, count, transport="Serial: /dev/ttyUSB0"):
+        self.slots = {i: ("", bytes(16)) for i in range(count)}
+        self.mc = MagicMock()
+        self.mc.commands.get_channel = AsyncMock(side_effect=self._get)
+        self.mc.commands.set_channel = AsyncMock(side_effect=self._set)
+        self.mc.commands.get_msg = AsyncMock(return_value=Event(EventType.NO_MORE_MSGS, {}))
+        self.mc.stop_auto_message_fetching = AsyncMock()
+        self.mc.start_auto_message_fetching = AsyncMock()
+        radio_manager._meshcore = self.mc
+        radio_manager._operation_lock = None
+        radio_manager.max_channels = count
+        radio_manager._connection_info = transport
+        radio_manager.reset_channel_send_cache()
+        radio_manager.clear_pending_message_channel_slots()
+
+    async def _get(self, idx):
+        name, secret = self.slots[idx]
+        return Event(
+            EventType.CHANNEL_INFO,
+            {"channel_idx": idx, "channel_name": name, "channel_secret": secret},
+        )
+
+    async def _set(self, channel_idx, channel_name, channel_secret):
+        self.slots[channel_idx] = (channel_name, channel_secret)
+        return Event(EventType.OK, {})
+
+    def names(self):
+        return [name for name, _ in self.slots.values()]
+
+
+async def _add_channel(name, byte, *, last_message=None, favorite=False, muted=False):
+    key = f"{byte:02X}" * 16
+    await ChannelRepository.upsert(key=key, name=name)
+    if favorite:
+        await ChannelRepository.set_favorite(key, True)
+    if muted:
+        await ChannelRepository.set_muted(key, True)
+    if last_message is not None:
+        await MessageRepository.create(
+            msg_type="CHAN",
+            text="Ann: hi",
+            conversation_key=key,
+            sender_timestamp=last_message,
+            received_at=last_message,
+        )
+    return key
+
+
+@pytest.fixture
+async def no_channels(test_db):
+    """Remove the channels that a new database starts with."""
+    for channel in await ChannelRepository.get_all():
+        await ChannelRepository.delete(channel.key)
+
+
+@pytest.mark.usefixtures("no_channels")
+class TestLoadChannelsIntoSlots:
+    """Channels must be on the radio for it to queue messages missing from the RX log."""
+
+    @pytest.mark.asyncio
+    async def test_fills_slots_by_priority(self, test_db):
+        radio = FakeSlots(3)
+        await _add_channel("quiet", 1)
+        await _add_channel("muted", 2, last_message=900, muted=True)
+        await _add_channel("busy", 3, last_message=800)
+        await _add_channel("older", 4, last_message=700)
+        await _add_channel("fav", 5, favorite=True)
+
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        assert radio.names() == ["fav", "busy", "older"]
+        # A send to another channel must evict the least important one
+        assert radio_manager.plan_channel_send_slot("99" * 16)[2] == "04" * 16
+
+    @pytest.mark.asyncio
+    async def test_second_run_writes_nothing(self, test_db):
+        radio = FakeSlots(3)
+        await _add_channel("one", 1)
+        await radio_sync.load_channels_into_slots(radio.mc)
+        radio.mc.commands.set_channel.reset_mock()
+
+        await radio_sync.sync_and_offload_channels(radio.mc)
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        radio.mc.commands.set_channel.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_replaces_deleted_channel_after_drain_and_clears_the_rest(self, test_db):
+        radio = FakeSlots(2)
+        gone = [await _add_channel("gone1", 1), await _add_channel("gone2", 2)]
+        await radio_sync.load_channels_into_slots(radio.mc)
+        for key in gone:
+            await ChannelRepository.delete(key)
+        await _add_channel("new", 3)
+        names_at_drain = []
+
+        async def get_msg(**_):
+            names_at_drain.append(radio.names())
+            return Event(EventType.NO_MORE_MSGS, {})
+
+        radio.mc.commands.get_msg.side_effect = get_msg
+
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        assert sorted(radio.names()) == ["", "new"]
+        assert names_at_drain == [["gone1", "gone2"]] or names_at_drain == [["gone2", "gone1"]]
+
+    @pytest.mark.asyncio
+    async def test_never_overwrites_a_channel_it_has_not_imported(self, test_db):
+        radio = FakeSlots(2)
+        radio.slots[0] = ("phone", bytes([7] * 16))  # The import failed to read this one
+        await _add_channel("mine", 1)
+
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        assert radio.names() == ["phone", "mine"]
+        assert await ChannelRepository.get_by_key("07" * 16) is not None
+
+    @pytest.mark.asyncio
+    async def test_skips_hashtag_name_that_would_derive_another_key(self, test_db):
+        radio = FakeSlots(2)
+        await _add_channel("#mismatch", 1)
+
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        assert radio.names() == ["", ""]
+
+    @pytest.mark.asyncio
+    async def test_library_reconnect_restores_slots_lost_in_a_reboot(self, test_db):
+        from app.event_handlers import on_library_reconnect
+
+        radio = FakeSlots(2)
+        key = await _add_channel("one", 1)
+        await radio_sync.load_channels_into_slots(radio.mc)
+        radio.slots = {0: ("Public", bytes([8] * 16)), 1: ("", bytes(16))}
+
+        await on_library_reconnect(Event(EventType.CONNECTED, {"reconnected": True}))
+
+        assert radio.names() == ["Public", "one"]
+        assert radio_manager.get_cached_channel_slot(key) == 1
+
+    @pytest.mark.asyncio
+    async def test_write_timeout_stops_and_reads_back(self, test_db):
+        """A write that timed out may have worked, so the slots are read again."""
+        radio = FakeSlots(3)
+        first = await _add_channel("first", 1, favorite=True)
+        await _add_channel("second", 2)
+
+        async def applied_but_timed_out(**kwargs):
+            await radio._set(**kwargs)
+            return Event(EventType.ERROR, {"reason": "no_event_received"})
+
+        radio.mc.commands.set_channel.side_effect = applied_but_timed_out
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        radio.mc.commands.set_channel.assert_awaited_once()
+        assert radio_manager.get_cached_channel_slot(first) == 0
+
+    @pytest.mark.asyncio
+    async def test_slow_radio_stops_at_the_time_budget(self, test_db, monkeypatch):
+        radio = FakeSlots(2)
+        await _add_channel("one", 1)
+        monkeypatch.setattr(radio_sync, "CHANNEL_SLOT_LOAD_BUDGET_SECONDS", -1)
+
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        radio.mc.commands.set_channel.assert_not_called()
+
+
+@pytest.mark.usefixtures("no_channels")
+class TestStoreQueuedChannelMessage:
+    """Messages over the RX-log limit arrive only through the radio's queue."""
+
+    TEXT = "Ann: " + "x" * 151
+
+    @pytest.fixture(autouse=True)
+    def _setup(self, monkeypatch):
+        monkeypatch.setattr(radio_sync, "QUEUED_CHANNEL_MESSAGE_GRACE_SECONDS", 0)
+        monkeypatch.setattr(radio_manager, "_setup_complete", True)
+
+    async def _receive(self, radio, *, age=0):
+        payload = {
+            "channel_idx": 0,
+            "text": self.TEXT,
+            "sender_timestamp": int(radio_sync.time.time()) - age,
+            "path_len": 2,
+            "txt_type": 0,
+        }
+        with patch("app.radio_sync.broadcast_event") as broadcast:
+            await radio_sync.store_queued_channel_message(payload)
+        return payload, broadcast
+
+    @pytest.mark.asyncio
+    async def test_stores_long_message_once(self, test_db):
+        radio = FakeSlots(1)
+        key = await _add_channel("chan", 1)
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        payload, broadcast = await self._receive(radio)
+        with patch("app.radio_sync.broadcast_event") as again:
+            await radio_sync.store_queued_channel_message(payload)
+
+        messages = await MessageRepository.get_all(msg_type="CHAN", conversation_key=key)
+        assert [m.text for m in messages] == [self.TEXT]
+        broadcast.assert_called_once()
+        assert broadcast.call_args.kwargs.get("realtime", True) is True
+        again.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_backlog_is_stored_but_not_realtime(self, test_db, monkeypatch):
+        """Bots must not answer a backlog: that would flood the mesh."""
+        radio = FakeSlots(1)
+        await _add_channel("chan", 1)
+        await radio_sync.load_channels_into_slots(radio.mc)
+
+        _, broadcast = await self._receive(radio, age=3600)
+        assert broadcast.call_args.kwargs["realtime"] is False
+
+        monkeypatch.setattr(radio_manager, "_setup_complete", False)
+        _, broadcast = await self._receive(radio)
+        assert broadcast.call_args.kwargs["realtime"] is False
+
+    @pytest.mark.asyncio
+    async def test_tcp_drops_message_when_another_client_took_the_slot(self, test_db):
+        radio = FakeSlots(1, transport="TCP: 127.0.0.1:4000")
+        key = await _add_channel("chan", 1)
+        await radio_sync.load_channels_into_slots(radio.mc)
+        radio.slots[0] = ("private", bytes([9] * 16))
+
+        await self._receive(radio)
+        assert not await MessageRepository.get_all(msg_type="CHAN", conversation_key=key)
+
+        # The mismatch made it read the slots again, so the next message is stored
+        assert radio.names() == ["chan"]
+        await self._receive(radio)
+        assert len(await MessageRepository.get_all(msg_type="CHAN", conversation_key=key)) == 1
 
 
 class TestPendingChannelMessageFallback:

@@ -350,6 +350,11 @@ async def send_channel_message_with_effective_scope(
                     else ""
                 ),
             )
+            if evicted_channel_key is not None:
+                # Queued messages name only a slot, so collect them before it changes hands.
+                from app.radio_sync import drain_pending_messages
+
+                await drain_pending_messages(mc)
             try:
                 set_result = await mc.commands.set_channel(
                     channel_idx=channel_slot,

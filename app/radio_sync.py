@@ -2,7 +2,7 @@
 Radio sync and offload management.
 
 This module handles syncing contacts and channels from the radio to the database,
-then removing them from the radio to free up space for new discoveries.
+and keeping the radio's channel slots filled so it can queue channel messages.
 
 Also handles loading favorites plus recently active contacts TO the radio for DM ACK support.
 Also handles periodic message polling as a fallback for platforms where push events
@@ -15,6 +15,8 @@ import math
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from hashlib import sha256
 from typing import Literal
 
 from meshcore import EventType, MeshCore
@@ -23,12 +25,13 @@ from app.channel_constants import PUBLIC_CHANNEL_KEY, PUBLIC_CHANNEL_NAME
 from app.config import settings
 from app.event_handlers import on_contact_message
 from app.models import _VALID_CONTACT_TYPES, Contact, ContactUpsert
-from app.radio import RadioOperationBusyError
+from app.radio import RadioDisconnectedError, RadioOperationBusyError
 from app.repository import (
     AmbiguousPublicKeyPrefixError,
     AppSettingsRepository,
     ChannelRepository,
     ContactRepository,
+    MessageRepository,
     RepeaterTelemetryRepository,
 )
 from app.repository.telemetry_history import ContactTelemetryRepository
@@ -46,6 +49,16 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_CHANNELS = 40
 _GET_CONTACTS_TIMEOUT = 10
+
+# A queued channel message waits this long for its RX-log copy, which carries the
+# path, signal and packet hash that the queued copy lacks.
+QUEUED_CHANNEL_MESSAGE_GRACE_SECONDS = 1.0
+# Queued channel messages older than this are stored but not passed to bots, fanout
+# or push, so a backlog cannot set off a burst of replies on the mesh.
+QUEUED_CHANNEL_MESSAGE_LIVE_SECONDS = 600
+# Some radios take seconds to save each channel. Stop loading after this long, so that
+# setup does not time out; the next periodic sync continues.
+CHANNEL_SLOT_LOAD_BUDGET_SECONDS = 30
 
 AdvertMode = Literal["flood", "zero_hop"]
 
@@ -148,12 +161,15 @@ async def upsert_channel_from_radio_slot(payload: dict, *, on_radio: bool) -> st
     key_bytes = secret if isinstance(secret, bytes) else bytes(secret)
     key_hex = key_bytes.hex().upper()
 
-    await ChannelRepository.upsert(
-        key=key_hex,
-        name=name,
-        is_hashtag=is_hashtag,
-        on_radio=on_radio,
-    )
+    # The database wins for known channels: slots persist across sessions, so the
+    # radio may still hold a name from before a rename.
+    if await ChannelRepository.get_by_key(key_hex) is None:
+        await ChannelRepository.upsert(
+            key=key_hex,
+            name=name,
+            is_hashtag=is_hashtag,
+            on_radio=on_radio,
+        )
     return key_hex
 
 
@@ -306,7 +322,10 @@ async def should_run_full_periodic_sync(mc: MeshCore) -> bool:
 
 async def sync_and_offload_channels(mc: MeshCore, max_channels: int | None = None) -> dict:
     """
-    Sync channels from radio to database, then clear them from radio.
+    Sync channels from radio to database and record which slot holds which channel.
+
+    Channels stay in their slots, so messages queued before this connect still
+    resolve and unchanged slots cost no flash write. Only duplicates are cleared.
     Returns counts of synced and cleared channels.
     """
     synced = 0
@@ -323,10 +342,7 @@ async def sync_and_offload_channels(mc: MeshCore, max_channels: int | None = Non
             if result.type != EventType.CHANNEL_INFO:
                 continue
 
-            key_hex = await upsert_channel_from_radio_slot(
-                result.payload,
-                on_radio=False,  # We're about to clear it
-            )
+            key_hex = await upsert_channel_from_radio_slot(result.payload, on_radio=False)
             if key_hex is None:
                 continue
 
@@ -334,27 +350,159 @@ async def sync_and_offload_channels(mc: MeshCore, max_channels: int | None = Non
             synced += 1
             logger.debug("Synced channel %s: %s", key_hex[:8], result.payload.get("channel_name"))
 
-            # Clear from radio (set empty name and zero key)
-            try:
-                clear_result = await mc.commands.set_channel(
-                    channel_idx=idx,
-                    channel_name="",
-                    channel_secret=bytes(16),
-                )
-                if clear_result.type == EventType.OK:
-                    cleared += 1
-                else:
-                    logger.warning("Failed to clear channel %d: %s", idx, clear_result.payload)
-            except Exception as e:
-                logger.warning("Error clearing channel %d: %s", idx, e)
+            if radio_manager.get_cached_channel_slot(key_hex) is None:
+                radio_manager.note_channel_slot_loaded(key_hex, idx)
+            elif await _write_channel_slot(mc, idx, "", bytes(16)):
+                cleared += 1
 
-        logger.debug("Synced %d channels, cleared %d from radio", synced, cleared)
+        logger.debug("Synced %d channels, cleared %d duplicate slots", synced, cleared)
 
     except Exception as e:
         logger.error("Error during channel sync: %s", e)
         return {"synced": synced, "cleared": cleared, "error": str(e)}
 
     return {"synced": synced, "cleared": cleared}
+
+
+async def _write_channel_slot(mc: MeshCore, slot: int, name: str, secret: bytes) -> bool:
+    """Write one radio channel slot. An empty name and zero key clear it."""
+    try:
+        result = await mc.commands.set_channel(
+            channel_idx=slot, channel_name=name, channel_secret=secret
+        )
+    except Exception as e:
+        logger.warning("Error writing channel slot %d: %s", slot, e)
+        return False
+    if result is None or result.type != EventType.OK:
+        logger.warning("Failed to write channel slot %d: %s", slot, result and result.payload)
+        return False
+    return True
+
+
+async def load_channels_into_slots(mc: MeshCore) -> None:
+    """Load as many channels as fit into the radio's slots, highest priority first.
+
+    Firmware leaves raw packets over 173 bytes out of the RX log. It still queues
+    those channel messages for us, but only for channels it holds a key for.
+    """
+    if settings.skip_post_connect_sync:
+        return  # We never read the slots, so we don't know what we would overwrite
+
+    try:
+        limit = get_radio_channel_limit()
+        channels = {channel.key: channel for channel in await ChannelRepository.get_all()}
+        usable = [
+            key
+            for key in await ChannelRepository.get_keys_by_slot_priority()
+            if key in channels
+            # meshcore derives the key of a "#name" channel from its name, so a
+            # channel with any other key would load the wrong one.
+            and (
+                not channels[key].name.startswith("#")
+                or sha256(channels[key].name.encode()).digest()[:16].hex().upper() == key
+            )
+        ]
+        wanted = usable[:limit]
+
+        loaded = dict(radio_manager.get_channel_send_cache_snapshot())
+        missing = [key for key in wanted if key not in loaded]
+        replaceable = [(key, slot) for key, slot in loaded.items() if key not in wanted]
+        free = [slot for slot in range(limit) if slot not in loaded.values()]
+
+        if replaceable:
+            # Queued messages name only a slot, so collect them before it changes hands
+            await drain_pending_messages(mc)
+
+        # Deleted channels first, so their slots are the first to be reused
+        replaceable.sort(key=lambda item: item[0] in channels)
+        targets: list[tuple[str | None, int]] = []
+        for slot in free:
+            if len(targets) == len(missing):
+                break
+            # The import may have failed to read this slot, or another client may have
+            # filled it. Never overwrite a channel we have no copy of.
+            result = await mc.commands.get_channel(slot)
+            if (
+                result is not None
+                and result.type == EventType.CHANNEL_INFO
+                and await upsert_channel_from_radio_slot(result.payload, on_radio=False) is None
+            ):
+                targets.append((None, slot))
+        targets += replaceable
+        deadline = time.monotonic() + CHANNEL_SLOT_LOAD_BUDGET_SECONDS
+        for i, (old_key, slot) in enumerate(targets):
+            new_key = missing[i] if i < len(missing) else None
+            if new_key is None and (old_key is None or old_key in channels):
+                continue
+            if time.monotonic() > deadline:
+                logger.info("Radio is slow to save channels; continuing at the next sync")
+                break
+            if old_key is not None:
+                radio_manager.invalidate_cached_channel_slot(old_key)
+            name, secret = (
+                (channels[new_key].name, bytes.fromhex(new_key)) if new_key else ("", bytes(16))
+            )
+            if not await _write_channel_slot(mc, slot, name, secret):
+                # A write that timed out may still have worked, and its late reply can
+                # pass for the reply to the next one. Read back what the radio holds.
+                await sync_and_offload_channels(mc)
+                break
+            if new_key is not None:
+                radio_manager.note_channel_slot_loaded(new_key, slot)
+
+        # Sends evict the least recently used slot, so leave the top priority newest
+        for key in reversed(wanted):
+            radio_manager.note_channel_slot_used(key)
+
+        on_radio = sum(radio_manager.get_cached_channel_slot(key) is not None for key in channels)
+        logger.info("Channel slots: %d of %d channels on the radio", on_radio, len(channels))
+        if len(usable) > limit:
+            logger.warning(
+                "%d channels do not fit in the radio's %d slots; long messages on them can "
+                "be missed. Favorite a channel to give it a slot first.",
+                len(usable) - limit,
+                limit,
+            )
+    except Exception as e:
+        logger.warning("Failed to load channels into radio slots: %s", e, exc_info=True)
+
+
+async def reload_channel_slots(mc: MeshCore) -> None:
+    """Read the radio's slots again, then load the channels that are missing."""
+    await sync_and_offload_channels(mc)
+    await load_channels_into_slots(mc)
+    radio_manager.clear_pending_message_channel_slots()
+
+
+async def resync_channel_slots() -> None:
+    """Reload the slots when our record of them may be wrong.
+
+    The meshcore library reconnects by itself without a new setup, for example after
+    the radio reboots, and a rebooted radio may have lost its channels.
+    """
+    if settings.skip_post_connect_sync:
+        return
+    try:
+        # During setup this waits for the lock, so it also corrects a reboot mid-setup
+        async with radio_manager.radio_operation(
+            "resync_channel_slots", suspend_auto_fetch=True
+        ) as mc:
+            await reload_channel_slots(mc)
+    except RadioDisconnectedError:
+        logger.debug("Skipping channel slot resync: radio disconnected")
+
+
+async def refresh_channel_slots() -> None:
+    """Bring the radio's slots in line after channels were added, removed or favorited."""
+    if not radio_manager.is_connected or not radio_manager.is_setup_complete:
+        return  # Setup loads the slots itself
+    try:
+        async with radio_manager.radio_operation(
+            "refresh_channel_slots", suspend_auto_fetch=True
+        ) as mc:
+            await load_channels_into_slots(mc)
+    except RadioDisconnectedError:
+        logger.debug("Skipping channel slot refresh: radio disconnected")
 
 
 def _split_channel_sender_and_text(text: str) -> tuple[str | None, str]:
@@ -428,6 +576,22 @@ async def _store_pending_channel_message(mc: MeshCore, payload: dict) -> None:
         )
         return
 
+    await _save_queued_channel_message(
+        channel_key, channel_name, payload, live=_queued_message_is_live(payload)
+    )
+
+
+def _queued_message_is_live(payload: dict) -> bool:
+    """Whether a queued message is fresh enough for bots, fanout and push to act on."""
+    if not radio_manager.is_setup_complete:
+        return False  # Startup backlog. Sender clocks alone can't be trusted to show that.
+    ts = payload.get("sender_timestamp")
+    return ts is None or time.time() - ts <= QUEUED_CHANNEL_MESSAGE_LIVE_SECONDS
+
+
+async def _save_queued_channel_message(
+    channel_key: str, channel_name: str | None, payload: dict, *, live: bool
+) -> None:
     received_at = int(time.time())
     ts = payload.get("sender_timestamp")
     sender_timestamp = ts if ts is not None else received_at
@@ -443,7 +607,67 @@ async def _store_pending_channel_message(mc: MeshCore, payload: dict) -> None:
         txt_type=payload.get("txt_type", 0),
         sender_name=sender_name,
         channel_name=channel_name,
-        broadcast_fn=broadcast_event,
+        broadcast_fn=broadcast_event if live else partial(broadcast_event, realtime=False),
+    )
+
+
+async def store_queued_channel_message(payload: dict) -> None:
+    """Store a message auto-fetch pulled from the radio, unless the RX log delivered it.
+
+    The slot is resolved from our own map: this runs outside the radio lock.
+    """
+    slot = payload.get("channel_idx")
+    if slot is None:
+        return
+    channel_key = radio_manager.get_channel_key_for_slot(
+        slot
+    ) or radio_manager.get_pending_message_channel_key(slot)
+    if channel_key is None:
+        logger.debug("Queued channel message for unknown slot %s", slot)
+        return
+    live = _queued_message_is_live(payload)
+
+    await asyncio.sleep(QUEUED_CHANNEL_MESSAGE_GRACE_SECONDS)
+    if await MessageRepository.get_by_content(
+        msg_type="CHAN",
+        conversation_key=channel_key,
+        text=payload.get("text", ""),
+        sender_timestamp=payload.get("sender_timestamp"),
+    ):
+        return
+
+    channel = await ChannelRepository.get_by_key(channel_key)
+    if channel is None:
+        return  # Deleted meanwhile
+    if not await _slot_still_holds(slot, channel_key):
+        logger.warning(
+            "Dropping a queued message: could not confirm that slot %d holds channel %s",
+            slot,
+            channel_key[:8],
+        )
+        await resync_channel_slots()
+        return
+    await _save_queued_channel_message(channel_key, channel.name, payload, live=live)
+
+
+async def _slot_still_holds(slot: int, channel_key: str) -> bool:
+    """Check that no other client of a shared (TCP) radio reassigned a slot.
+
+    Without this, a private message could be filed under the wrong channel.
+    """
+    if radio_manager.channel_slot_reuse_enabled():
+        return True  # Exclusive access: our own map is right
+    try:
+        async with radio_manager.radio_operation("check_channel_slot") as mc:
+            if radio_manager.get_channel_key_for_slot(slot) != channel_key:
+                return True  # We reassigned it ourselves after the message arrived
+            result = await mc.commands.get_channel(slot)
+    except RadioDisconnectedError:
+        return False
+    return (
+        result is not None
+        and result.type == EventType.CHANNEL_INFO
+        and _normalize_channel_secret(result.payload).hex().upper() == channel_key
     )
 
 
@@ -619,15 +843,13 @@ async def audit_channel_send_cache(mc: MeshCore) -> bool:
             )
             continue
 
+        # Only the key matters. Names may differ after a rename or when truncated.
         observed_name = result.payload.get("channel_name") or ""
         observed_key = _normalize_channel_secret(result.payload).hex().upper()
-        expected_channel = await ChannelRepository.get_by_key(channel_key)
-        expected_name = expected_channel.name if expected_channel is not None else None
-
-        if observed_key != channel_key or expected_name is None or observed_name != expected_name:
+        if observed_key != channel_key:
             mismatches.append(
-                f"slot {slot}: expected {expected_name or '(missing db row)'} "
-                f"{channel_key[:8]}, got {observed_name or '(empty)'} {observed_key[:8]}"
+                f"slot {slot}: expected {channel_key[:8]}, "
+                f"got {observed_name or '(empty)'} {observed_key[:8]}"
             )
 
     if not mismatches:
@@ -663,7 +885,8 @@ async def _message_poll_loop():
                         suspend_auto_fetch=True,
                     ) as mc:
                         count = await poll_for_messages(mc)
-                        await audit_channel_send_cache(mc)
+                        if not await audit_channel_send_cache(mc):
+                            await reload_channel_slots(mc)
                         if count > 0:
                             if aggressive_fallback:
                                 logger.warning(
@@ -1038,6 +1261,7 @@ async def _periodic_sync_loop():
                 ) as mc:
                     if await should_run_full_periodic_sync(mc):
                         await sync_and_offload_all(mc)
+                        await load_channels_into_slots(mc)
                     await sync_radio_time(mc, warn_on_failure=False)
             except RadioOperationBusyError:
                 logger.debug("Skipping periodic sync: radio busy")

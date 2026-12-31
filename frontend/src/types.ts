@@ -500,6 +500,8 @@ export interface RepeaterLoginResponse {
   status: string;
   authenticated: boolean;
   message: string | null;
+  /** null when unknown; always false from servers that send the legacy "OK" reply */
+  is_admin?: boolean | null;
 }
 
 export interface RepeaterStatusResponse {

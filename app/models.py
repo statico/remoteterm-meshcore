@@ -608,6 +608,13 @@ class RepeaterLoginResponse(BaseModel):
         default=None,
         description="Optional warning or error message when authentication was not confirmed",
     )
+    is_admin: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the server reports this client as admin after login, or null when no login "
+            "was confirmed. Servers that send the legacy 'OK' login reply always report false"
+        ),
+    )
 
 
 class RepeaterStatusResponse(BaseModel):

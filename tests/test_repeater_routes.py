@@ -782,6 +782,32 @@ class TestPrepareRepeaterConnection:
         assert response.message is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("payload", "expected"),
+        [({"is_admin": True}, True), ({"is_admin": False}, False), ({}, None)],
+    )
+    async def test_reports_admin_rights_from_login_reply(self, payload, expected):
+        mc = _mock_mc()
+        contact = _make_contact()
+        subscriptions: dict[EventType, object] = {}
+
+        def _subscribe(event_type, callback, attribute_filters=None):
+            subscriptions[event_type] = callback
+            return MagicMock(unsubscribe=MagicMock())
+
+        async def _send_login(*args, **kwargs):
+            subscriptions[EventType.LOGIN_SUCCESS](_radio_result(EventType.LOGIN_SUCCESS, payload))
+            return _radio_result(EventType.MSG_SENT)
+
+        mc.subscribe = MagicMock(side_effect=_subscribe)
+        mc.commands.send_login = AsyncMock(side_effect=_send_login)
+
+        response = await prepare_repeater_connection(mc, contact, "")
+
+        assert response.authenticated is True
+        assert response.is_admin is expected
+
+    @pytest.mark.asyncio
     async def test_returns_error_when_login_rejected(self):
         mc = _mock_mc()
         contact = _make_contact()
@@ -804,6 +830,7 @@ class TestPrepareRepeaterConnection:
         assert response.status == "error"
         assert response.authenticated is False
         assert "did not confirm this login" in (response.message or "")
+        assert response.is_admin is None
 
     @pytest.mark.asyncio
     async def test_returns_timeout_when_no_login_response(self):
@@ -816,6 +843,7 @@ class TestPrepareRepeaterConnection:
         assert response.status == "timeout"
         assert response.authenticated is False
         assert "No login confirmation was heard from the repeater" in (response.message or "")
+        assert response.is_admin is None
 
     @pytest.mark.asyncio
     async def test_waits_for_radio_suggested_timeout_beyond_floor(self):

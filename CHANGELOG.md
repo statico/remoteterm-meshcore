@@ -1,3 +1,9 @@
+## [3.33.0] - 2026-12-30
+
+* Feature: The API response for repeater and room logins has a new `is_admin` field that says whether you have admin rights there. It is null when the login was not confirmed (#35)
+* Misc: Security updates for frontend development dependencies: js-yaml and minimatch
+* Thanks to @thebino for suggesting #35 and finding where the information was dropped.
+
 ## [3.32.0] - 2026-12-30
 
 * Feature: Settings → Radio has a CLI console for the radio RemoteTerm is connected to. Use it for settings the page does not show, such as duty cycle, RX gain, GPS and screen options. Needs companion firmware 1.18 or newer (#34)

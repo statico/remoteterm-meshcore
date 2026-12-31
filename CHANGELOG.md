@@ -1,3 +1,7 @@
+## [3.33.1] - 2026-12-31
+
+* Misc: Security update for a frontend development dependency: minimatch. It is only used to check the source code, so the published app is not affected
+
 ## [3.33.0] - 2026-12-30
 
 * Feature: The API response for repeater and room logins has a new `is_admin` field that says whether you have admin rights there. It is null when the login was not confirmed (#35)
